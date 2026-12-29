@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import json
 import os
 import secrets
 import shutil
@@ -670,8 +671,10 @@ class Database:
         ensure_col("products", "barcode", "TEXT DEFAULT ''")
         ensure_col("sales", "account_id", "INTEGER")
         ensure_col("sales", "returned_amount", "REAL NOT NULL DEFAULT 0")
+        ensure_col("sales", "payment_details", "TEXT DEFAULT ''")
         ensure_col("purchases", "account_id", "INTEGER")
         ensure_col("purchases", "returned_amount", "REAL NOT NULL DEFAULT 0")
+        ensure_col("purchases", "payment_details", "TEXT DEFAULT ''")
         ensure_col("expenses", "account_id", "INTEGER")
         ensure_col("payments", "account_id", "INTEGER")
         ensure_col("cheques", "account_id", "INTEGER")
@@ -1195,6 +1198,11 @@ QFrame[panel="true"] {{
     background-color: #fffbeb;
     border: 1px solid #fde68a;
     border-radius: 8px;
+}}
+#SplitPayBox {{
+    background-color: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
 }}
 #LoginBanner {{
     background-color: #0f172a;
@@ -2697,6 +2705,209 @@ def search_products_local(products: list[dict[str, Any]], query: str) -> list[di
     return exact_matches + partial_matches
 
 
+def parse_payment_details(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def format_payment_details_text(raw: str | None, currency: str) -> str:
+    data = parse_payment_details(raw)
+    parts = data.get("parts") or []
+    chunks: list[str] = []
+    for pt in parts:
+        amt = float(pt.get("amount") or 0)
+        if amt <= 0:
+            continue
+        acc = pt.get("account_name") or ""
+        acc_txt = f" ({acc})" if acc else ""
+        chunks.append(f"{pt.get('method', '')}: {fmt_money(amt, currency)}{acc_txt}")
+    credit = float(data.get("credit") or 0)
+    if credit > 0.5:
+        chunks.append(f"مانده نسیه/بدهی: {fmt_money(credit, currency)}")
+    return "  •  ".join(chunks)
+
+
+class SplitPaymentBox(QFrame):
+    """Expandable split payment panel for Cash + POS + Card-to-Card + automatic remaining credit."""
+    changed = Signal()
+
+    def __init__(self, db: Database, currency: str = "تومان", mode: str = "sale", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("SplitPayBox")
+        self.db = db
+        self.currency = currency
+        self.mode = mode
+        self._total = 0.0
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(10)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(8)
+        title = QLabel("تفکیک مبالغ پرداخت ترکیبی")
+        title.setStyleSheet("font-size: 13px; font-weight: 700; color: #0f172a; background: transparent; border: none;")
+        sub = QLabel(
+            "مبلغ نقدی، کارتخوان و کارت‌به‌کارت را مشخص کنید؛ مابه‌التفاوت خودکار نسیه محاسبه می‌شود."
+            if mode == "sale"
+            else "مبلغ نقدی، کارتخوان و کارت‌به‌کارت را مشخص کنید؛ مابه‌التفاوت خودکار بدهی ثبت می‌شود."
+        )
+        sub.setStyleSheet("font-size: 11px; color: #64748b; background: transparent; border: none;")
+        hdr.addWidget(title)
+        hdr.addWidget(sub, 1)
+        lay.addLayout(hdr)
+
+        accounts = db.list_accounts()
+        cash_idx = 0
+        pos_idx = min(1, len(accounts) - 1) if accounts else 0
+        card_idx = min(1, len(accounts) - 1) if accounts else 0
+        for idx, acc in enumerate(accounts):
+            at = f"{acc['account_type']} {acc['name']}".lower()
+            if "نقد" in at or "صندوق" in at:
+                cash_idx = idx
+            if "کارتخوان" in at or "pos" in at:
+                pos_idx = idx
+            if ("بانک" in at or "کارت‌به‌کارت" in at) and "کارتخوان" not in at:
+                card_idx = idx
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(8)
+
+        def make_acc_combo(default_idx: int) -> QComboBox:
+            cb = QComboBox()
+            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(12)
+            cb.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            for acc in accounts:
+                cb.addItem(f"{acc['name']} ({fmt_money(acc['balance'])})", (int(acc["id"]), str(acc["name"])))
+            if accounts and 0 <= default_idx < len(accounts):
+                cb.setCurrentIndex(default_idx)
+            cb.currentIndexChanged.connect(self._on_any_change)
+            return cb
+
+        self.cash_in = MoneyInput(currency, initial=0, placeholder="0", show_words=False)
+        self.cash_acc = make_acc_combo(cash_idx)
+        self.pos_in = MoneyInput(currency, initial=0, placeholder="0", show_words=False)
+        self.pos_acc = make_acc_combo(pos_idx)
+        self.card_in = MoneyInput(currency, initial=0, placeholder="0", show_words=False)
+        self.card_acc = make_acc_combo(card_idx)
+
+        for inp in (self.cash_in, self.pos_in, self.card_in):
+            inp.valueChanged.connect(self._on_any_change)
+
+        rows_spec = [
+            (0, "مبلغ نقدی:", self.cash_in, "صندوق:" if mode == "sale" else "برداشت از صندوق:", self.cash_acc, "cash"),
+            (1, "مبلغ کارتخوان (POS):", self.pos_in, "حساب کارتخوان:", self.pos_acc, "pos"),
+            (2, "مبلغ کارت‌به‌کارت:", self.card_in, "حساب بانکی:", self.card_acc, "card"),
+        ]
+        for r, amt_lbl, amt_w, acc_lbl, acc_w, key in rows_spec:
+            l1 = QLabel(amt_lbl)
+            l1.setStyleSheet("font-size: 12px; font-weight: 600; color: #334155; background: transparent; border: none;")
+            l2 = QLabel(acc_lbl)
+            l2.setStyleSheet("font-size: 12px; color: #475569; background: transparent; border: none;")
+            btn_rem = QPushButton("مانده")
+            btn_rem.setToolTip("قرار دادن باقی‌مانده مبلغ فاکتور در این ردیف")
+            style_button(btn_rem, "table_btn", min_h=0)
+            btn_rem.setFixedHeight(32)
+            btn_rem.clicked.connect(lambda _checked=False, k=key: self._fill_remainder(k))
+            grid.addWidget(l1, r, 0)
+            grid.addWidget(amt_w, r, 1)
+            grid.addWidget(l2, r, 2)
+            grid.addWidget(acc_w, r, 3)
+            grid.addWidget(btn_rem, r, 4)
+
+        grid.setColumnStretch(1, 2)
+        grid.setColumnStretch(3, 2)
+        lay.addLayout(grid)
+
+        self.status_lbl = QLabel("")
+        self.status_lbl.setWordWrap(True)
+        self.status_lbl.setStyleSheet("font-size: 12px; font-weight: 700; color: #1d4ed8; background: transparent; border: none;")
+        lay.addWidget(self.status_lbl)
+        self._refresh_status()
+
+    def _fill_remainder(self, key: str) -> None:
+        other = 0.0
+        if key != "cash":
+            other += float(self.cash_in.value())
+        if key != "pos":
+            other += float(self.pos_in.value())
+        if key != "card":
+            other += float(self.card_in.value())
+        rem = max(0.0, self._total - other)
+        target = {"cash": self.cash_in, "pos": self.pos_in, "card": self.card_in}[key]
+        target.setValue(rem)
+        self._on_any_change()
+
+    def _on_any_change(self, *_args: Any) -> None:
+        self._refresh_status()
+        self.changed.emit()
+
+    def set_total(self, total: float) -> None:
+        self._total = max(0.0, float(total or 0))
+        self._refresh_status()
+
+    def total_paid(self) -> float:
+        return float(self.cash_in.value()) + float(self.pos_in.value()) + float(self.card_in.value())
+
+    def _refresh_status(self) -> None:
+        paid = self.total_paid()
+        rem = self._total - paid
+        credit_lbl = "مانده نسیه مشتری" if self.mode == "sale" else "مانده بدهی به تأمین‌کننده"
+        if paid > self._total + 0.5:
+            self.status_lbl.setStyleSheet("font-size: 12px; font-weight: 700; color: #dc2626; background: transparent; border: none;")
+            self.status_lbl.setText(
+                f"هشدار: جمع مبالغ واردشده ({fmt_money(paid, self.currency)}) از مبلغ قابل پرداخت ({fmt_money(self._total, self.currency)}) بیشتر است!"
+            )
+        elif self._total > 0 and rem <= 0.5:
+            self.status_lbl.setStyleSheet("font-size: 12px; font-weight: 700; color: #059669; background: transparent; border: none;")
+            self.status_lbl.setText(f"تسویه کامل ترکیبی: {fmt_money(paid, self.currency)}   |   {credit_lbl}: ۰")
+        else:
+            self.status_lbl.setStyleSheet("font-size: 12px; font-weight: 700; color: #b45309; background: transparent; border: none;")
+            self.status_lbl.setText(
+                f"جمع پرداخت‌شده: {fmt_money(paid, self.currency)}   |   {credit_lbl}: {fmt_money(max(0.0, rem), self.currency)}"
+            )
+
+    def validate(self, total: float) -> str | None:
+        paid = self.total_paid()
+        if paid > total + 0.5:
+            return f"جمع مبالغ پرداخت ترکیبی ({fmt_money(paid, self.currency)}) نمی‌تواند از مبلغ کل فاکتور ({fmt_money(total, self.currency)}) بیشتر باشد."
+        if total > 0 and paid <= 0:
+            return "در روش پرداخت ترکیبی، حداقل یکی از مبالغ نقدی، کارتخوان یا کارت‌به‌کارت را وارد کنید (یا روش پرداخت را روی نسیه قرار دهید)."
+        return None
+
+    def parts_and_json(self, total: float) -> tuple[list[dict[str, Any]], float, float, str]:
+        parts: list[dict[str, Any]] = []
+        for method_name, inp, combo in (
+            ("نقدی", self.cash_in, self.cash_acc),
+            ("کارتخوان", self.pos_in, self.pos_acc),
+            ("کارت‌به‌کارت", self.card_in, self.card_acc),
+        ):
+            amt = float(inp.value())
+            if amt > 0:
+                acc_data = combo.currentData()
+                acc_id = int(acc_data[0]) if isinstance(acc_data, tuple) else None
+                acc_name = str(acc_data[1]) if isinstance(acc_data, tuple) else combo.currentText()
+                parts.append(
+                    {
+                        "method": method_name,
+                        "amount": amt,
+                        "account_id": acc_id,
+                        "account_name": acc_name,
+                    }
+                )
+        paid = min(total, sum(p["amount"] for p in parts))
+        remaining = max(0.0, total - paid)
+        payload = {"parts": parts, "credit": remaining}
+        return parts, paid, remaining, json.dumps(payload, ensure_ascii=False)
+
+
 class ProductPickerDialog(DialogShell):
     def __init__(self, matches: list[dict[str, Any]], currency: str, parent: QWidget | None = None, show_buy: bool = False) -> None:
         super().__init__(
@@ -2971,7 +3182,6 @@ class SaleDialog(QDialog):
         self.disc_spin.valueChanged.connect(self.recalc)
         self.method_combo = QComboBox()
         self.method_combo.addItems(PAYMENT_METHODS)
-        self.method_combo.currentTextChanged.connect(self.recalc)
         self.account_combo = QComboBox()
         self.account_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.account_combo.setMinimumContentsLength(10)
@@ -2979,12 +3189,21 @@ class SaleDialog(QDialog):
         for acc in self.db.list_accounts():
             self.account_combo.addItem(f"{acc['name']} ({fmt_money(acc['balance'])})", acc["id"])
         self.paid_edit = MoneyInput(self.currency, initial=0, placeholder="خالی = تسویه کامل")
+        self._acc_field = make_field("صندوق / حساب واریز", self.account_combo)
+        self._paid_field = make_field("مبلغ دریافتی", self.paid_edit)
         pay_row.addWidget(make_field(f"تخفیف ({self.currency})", self.disc_spin), 2)
         if not self.is_quote:
             pay_row.addWidget(make_field("روش پرداخت", self.method_combo), 1)
-            pay_row.addWidget(make_field("صندوق / حساب واریز", self.account_combo), 2)
-            pay_row.addWidget(make_field("مبلغ دریافتی", self.paid_edit), 2)
+            pay_row.addWidget(self._acc_field, 2)
+            pay_row.addWidget(self._paid_field, 2)
         lay.addWidget(pay_card)
+
+        self.split_box = SplitPaymentBox(self.db, self.currency, mode="sale")
+        self.split_box.setVisible(False)
+        self.split_box.changed.connect(self.recalc)
+        if not self.is_quote:
+            lay.addWidget(self.split_box)
+        self.method_combo.currentTextChanged.connect(self._on_payment_method_changed)
 
         summary_box = QFrame()
         summary_box.setObjectName("SummaryBox")
@@ -3370,6 +3589,8 @@ class SaleDialog(QDialog):
             if net_sales > 0
             else "مبلغ قابل پرداخت به حروف: صفر"
         )
+        if hasattr(self, "split_box"):
+            self.split_box.set_total(net_sales)
         return {
             "subtotal": subtotal,
             "discount": discount,
@@ -3439,13 +3660,25 @@ class SaleDialog(QDialog):
             return
 
         method = self.method_combo.currentText()
-        if method == "نسیه":
-            paid = 0.0
-        elif self.paid_edit.is_empty():
-            paid = t["total"]
+        split_parts: list[dict[str, Any]] = []
+        pay_details_json = ""
+        if method == "ترکیبی":
+            err = self.split_box.validate(t["total"])
+            if err:
+                QMessageBox.warning(self, "خطا در پرداخت ترکیبی", err)
+                return
+            split_parts, paid, remaining, pay_details_json = self.split_box.parts_and_json(t["total"])
+            acc_id = split_parts[0]["account_id"] if split_parts else None
         else:
-            paid = min(t["total"], max(0.0, self.paid_edit.value()))
-        remaining = max(0.0, t["total"] - paid)
+            if method == "نسیه":
+                paid = 0.0
+            elif self.paid_edit.is_empty():
+                paid = t["total"]
+            else:
+                paid = min(t["total"], max(0.0, self.paid_edit.value()))
+            remaining = max(0.0, t["total"] - paid)
+            acc_id = self.account_combo.currentData() if paid > 0 else None
+
         if remaining > 0 and cust_id is None:
             if cust_name != "مشتری حضوری":
                 ans = QMessageBox.question(
@@ -3461,7 +3694,6 @@ class SaleDialog(QDialog):
                 QMessageBox.warning(self, "خطا", "برای فروش نسیه یا پرداخت جزئی، نام مشتری را وارد کنید یا یک مشتری ثبت‌شده انتخاب نمایید.")
                 return
 
-        acc_id = self.account_combo.currentData() if paid > 0 else None
         ref = self.ref_combo.currentData()
         ref_id = ref["id"] if isinstance(ref, dict) else None
         ref_name = ref["name"] if isinstance(ref, dict) else ""
@@ -3473,8 +3705,8 @@ class SaleDialog(QDialog):
             """INSERT INTO sales (invoice_number, sale_date, customer_id, customer_name, customer_phone,
                 referrer_id, referrer_name, referrer_note, commission_type, commission_value, commission_amount,
                 show_referrer_on_print, subtotal, discount_amount, tax_percent, tax_amount,
-                total_amount, total_cost, gross_profit, net_profit, paid_amount, remaining_amount, payment_method, status, account_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                total_amount, total_cost, gross_profit, net_profit, paid_amount, remaining_amount, payment_method, status, account_id, payment_details)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 inv_no, s_date, cust_id, cust_name, cust_phone,
                 ref_id, ref_name, self.ref_note.text().strip(),
@@ -3482,7 +3714,7 @@ class SaleDialog(QDialog):
                 1 if self.show_ref_print.isChecked() else 0,
                 t["subtotal"], t["discount"], t["tax_percent"], t["tax_amount"],
                 t["total"], t["cost"], t["gross"], t["net"], paid, remaining,
-                method, invoice_status(t["total"], paid), acc_id,
+                method, invoice_status(t["total"], paid), acc_id, pay_details_json,
             ),
         )
         sale_id = cur.lastrowid
@@ -3500,7 +3732,12 @@ class SaleDialog(QDialog):
             cur.execute("UPDATE products SET stock = ? WHERE id = ?", (sa, l["product_id"]))
             self.db.record_stock_move(l["product_id"], s_date, "خروج فروش", -l["quantity"], sb, sa, inv_no, f"فروش به {cust_name}")
 
-        if paid > 0 and acc_id:
+        if split_parts:
+            for pt in split_parts:
+                self.db.record_treasury(
+                    pt["account_id"], s_date, "ورود", "فروش کالا", pt["amount"], "sale", sale_id, f"فاکتور {inv_no} ({pt['method']}) — {cust_name}"
+                )
+        elif paid > 0 and acc_id:
             self.db.record_treasury(acc_id, s_date, "ورود", "فروش کالا", paid, "sale", sale_id, f"فاکتور {inv_no} — {cust_name}")
 
         if cust_id:
@@ -3517,6 +3754,18 @@ class SaleDialog(QDialog):
             )
         self.db.conn.commit()
         self.accept()
+
+    def _on_payment_method_changed(self, method: str) -> None:
+        is_split = (not self.is_quote) and (method == "ترکیبی")
+        self._acc_field.setVisible(not is_split)
+        self._paid_field.setVisible(not is_split)
+        self.split_box.setVisible(is_split)
+        if method == "نسیه":
+            self.paid_edit.clear()
+            self.paid_edit.setEnabled(False)
+        else:
+            self.paid_edit.setEnabled(True)
+        self.recalc()
 
 
 # ---------------- REFERRER DIALOG ----------------
@@ -3725,12 +3974,20 @@ class PurchaseDialog(QDialog):
         for acc in db.list_accounts():
             self.acc_c.addItem(f"{acc['name']} ({fmt_money(acc['balance'])})", acc["id"])
         self.paid_in = MoneyInput(self.currency, initial=0, placeholder="خالی = پرداخت کامل")
+        self._acc_field = make_field("برداشت از حساب", self.acc_c)
+        self._paid_field = make_field("مبلغ پرداختی", self.paid_in)
         pr.addWidget(make_field("هزینه باربری", self.ship_in), 1)
         pr.addWidget(make_field("تخفیف خرید", self.disc_in), 1)
         pr.addWidget(make_field("روش پرداخت", self.method_c), 1)
-        pr.addWidget(make_field("برداشت از حساب", self.acc_c), 1)
-        pr.addWidget(make_field("مبلغ پرداختی", self.paid_in), 1)
+        pr.addWidget(self._acc_field, 1)
+        pr.addWidget(self._paid_field, 1)
         lay.addWidget(pay_card)
+
+        self.split_box = SplitPaymentBox(db, self.currency, mode="purchase")
+        self.split_box.setVisible(False)
+        self.split_box.changed.connect(self.recalc)
+        lay.addWidget(self.split_box)
+        self.method_c.currentTextChanged.connect(self._on_payment_method_changed)
 
         sum_box = QFrame()
         sum_box.setObjectName("SummaryBox")
@@ -3921,6 +4178,8 @@ class PurchaseDialog(QDialog):
         self.sum_words.setText(
             f"به حروف: {number_to_persian_words(total)} {self.currency}" if total > 0 else "به حروف: صفر"
         )
+        if hasattr(self, "split_box"):
+            self.split_box.set_total(total)
         return {"subtotal": sub, "shipping": ship, "discount": disc, "total": total}
 
     def _resolve_supplier_input(self) -> tuple[int | None, str]:
@@ -3952,13 +4211,25 @@ class PurchaseDialog(QDialog):
             return
         t = self.recalc()
         method = self.method_c.currentText()
-        if method == "نسیه":
-            paid = 0.0
-        elif self.paid_in.is_empty():
-            paid = t["total"]
+        split_parts: list[dict[str, Any]] = []
+        pay_details_json = ""
+        if method == "ترکیبی":
+            err = self.split_box.validate(t["total"])
+            if err:
+                QMessageBox.warning(self, "خطا در پرداخت ترکیبی", err)
+                return
+            split_parts, paid, remaining, pay_details_json = self.split_box.parts_and_json(t["total"])
+            acc_id = split_parts[0]["account_id"] if split_parts else None
         else:
-            paid = min(t["total"], max(0.0, self.paid_in.value()))
-        remaining = max(0.0, t["total"] - paid)
+            if method == "نسیه":
+                paid = 0.0
+            elif self.paid_in.is_empty():
+                paid = t["total"]
+            else:
+                paid = min(t["total"], max(0.0, self.paid_in.value()))
+            remaining = max(0.0, t["total"] - paid)
+            acc_id = self.acc_c.currentData() if paid > 0 else None
+
         sup_id, sup_name = self._resolve_supplier_input()
         if remaining > 0 and sup_id is None:
             if sup_name != "تأمین‌کننده آزاد":
@@ -3977,15 +4248,14 @@ class PurchaseDialog(QDialog):
 
         p_date = self.date_edit.iso_date()
         inv = f"P-{jalali_year_now()}-{self.db.conn.execute('SELECT COUNT(*) FROM purchases').fetchone()[0] + 101:04d}"
-        acc_id = self.acc_c.currentData() if paid > 0 else None
         cur = self.db.conn.cursor()
         cur.execute(
             """INSERT INTO purchases (invoice_number, purchase_date, supplier_id, supplier_name, subtotal, shipping_cost,
-                discount_amount, total_amount, paid_amount, remaining_amount, payment_method, status, account_id, notes)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                discount_amount, total_amount, paid_amount, remaining_amount, payment_method, status, account_id, notes, payment_details)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 inv, p_date, sup_id, sup_name, t["subtotal"], t["shipping"], t["discount"],
-                t["total"], paid, remaining, method, invoice_status(t["total"], paid), acc_id, self.note_edit.text().strip(),
+                t["total"], paid, remaining, method, invoice_status(t["total"], paid), acc_id, self.note_edit.text().strip(), pay_details_json,
             ),
         )
         pid_hdr = cur.lastrowid
@@ -4008,7 +4278,12 @@ class PurchaseDialog(QDialog):
             cur.execute("UPDATE products SET stock = ?, avg_buy_price = ? WHERE id = ?", (sa, new_avg, l["product_id"]))
             self.db.record_stock_move(l["product_id"], p_date, "ورود خرید", l["quantity"], sb, sa, inv, f"خرید از {sup_name}")
 
-        if paid > 0 and acc_id:
+        if split_parts:
+            for pt in split_parts:
+                self.db.record_treasury(
+                    pt["account_id"], p_date, "خروج", "خرید کالا", pt["amount"], "purchase", pid_hdr, f"فاکتور خرید {inv} ({pt['method']}) — {sup_name}"
+                )
+        elif paid > 0 and acc_id:
             self.db.record_treasury(acc_id, p_date, "خروج", "خرید کالا", paid, "purchase", pid_hdr, f"فاکتور خرید {inv} — {sup_name}")
 
         if sup_id:
@@ -4018,6 +4293,18 @@ class PurchaseDialog(QDialog):
             )
         self.db.conn.commit()
         self.accept()
+
+    def _on_payment_method_changed(self, method: str) -> None:
+        is_split = method == "ترکیبی"
+        self._acc_field.setVisible(not is_split)
+        self._paid_field.setVisible(not is_split)
+        self.split_box.setVisible(is_split)
+        if method == "نسیه":
+            self.paid_in.clear()
+            self.paid_in.setEnabled(False)
+        else:
+            self.paid_in.setEnabled(True)
+        self.recalc()
 
 
 # ---------------- PAST INVOICE DETAIL VIEWERS (مشاهده مشخصات فاکتور) ----------------
@@ -4074,10 +4361,16 @@ class SaleDetailDialog(DialogShell):
             lbl = QLabel(f"<span style='color:#64748b'>{k}</span> <b>{v}</b>")
             lbl.setStyleSheet("font-size: 12px; background: transparent;")
             grid.addWidget(lbl, r, c)
+        split_txt = format_payment_details_text(s["payment_details"] if "payment_details" in s.keys() else "", cur)
+        if split_txt:
+            sp_lbl = QLabel(f"<span style='color:#64748b'>تفکیک پرداخت:</span> <b>{split_txt}</b>")
+            sp_lbl.setWordWrap(True)
+            sp_lbl.setStyleSheet("font-size: 12px; color: #1e293b; background: transparent;")
+            grid.addWidget(sp_lbl, 2, 0, 1, 2)
         if s["notes"]:
             nl = QLabel(f"<span style='color:#64748b'>توضیحات:</span> {s['notes']}")
             nl.setStyleSheet("font-size: 12px; background: transparent;")
-            grid.addWidget(nl, 2, 0, 1, 2)
+            grid.addWidget(nl, 3 if split_txt else 2, 0, 1, 2)
         self.body_layout.addWidget(info)
 
         tbl = QTableWidget(len(items), 7)
@@ -4231,6 +4524,12 @@ class PurchaseDetailDialog(DialogShell):
         self.cancel_btn.setVisible(False)
         self.ok_btn.clicked.connect(self.accept)
 
+        split_txt = format_payment_details_text(p["payment_details"] if "payment_details" in p.keys() else "", cur)
+        if split_txt:
+            sp_lbl = QLabel(f"تفکیک پرداخت ترکیبی: {split_txt}")
+            sp_lbl.setWordWrap(True)
+            sp_lbl.setStyleSheet("font-size: 12px; font-weight: 600; color: #1e293b; background: transparent;")
+            self.body_layout.addWidget(sp_lbl)
         if p["notes"]:
             nl = QLabel(f"توضیحات / شماره مرجع: {p['notes']}")
             nl.setStyleSheet("font-size: 12px; color: #475569; background: transparent;")
@@ -5308,6 +5607,8 @@ class MainWindow(QMainWindow):
             if s["remaining_amount"] > 0
             else ""
         )
+        split_txt = format_payment_details_text(s["payment_details"] if "payment_details" in s.keys() else "", cur)
+        split_meta_html = f"<div><span class='lbl'>تفکیک پرداخت:</span> <b>{split_txt}</b></div>" if split_txt else ""
         display_total = s["returned_amount"] if is_ret else s["total_amount"]
         words_total = number_to_persian_words(display_total)
         doc_label = "فاکتور فروش (مرجوع‌شده)" if is_ret else "فاکتور فروش"
@@ -5364,6 +5665,7 @@ class MainWindow(QMainWindow):
         <div><span class='lbl'>تلفن:</span> {s['customer_phone'] or '—'}</div>
         {ref_html}
         <div><span class='lbl'>روش پرداخت:</span> <b>{s['payment_method']}</b></div>
+        {split_meta_html}
       </div>
       <table>
         <thead>
@@ -5521,7 +5823,16 @@ class MainWindow(QMainWindow):
                    total_commission = MAX(0, total_commission - ?) WHERE id = ?""",
                 (s["total_amount"], s["commission_amount"], s["referrer_id"]),
             )
-        if float(s["paid_amount"] or 0) > 0:
+        p_det = parse_payment_details(s["payment_details"] if "payment_details" in s.keys() else "")
+        p_parts = p_det.get("parts") or []
+        if p_parts:
+            for pt in p_parts:
+                amt = float(pt.get("amount") or 0)
+                if amt > 0:
+                    self.db.record_treasury(
+                        pt.get("account_id"), today_iso, "خروج", "مرجوعی فروش", amt, "sale_return", sale_id, f"استرداد وجه فاکتور {s['invoice_number']} ({pt.get('method', '')})"
+                    )
+        elif float(s["paid_amount"] or 0) > 0:
             self.db.record_treasury(
                 s["account_id"], today_iso, "خروج", "مرجوعی فروش", float(s["paid_amount"]), "sale_return", sale_id, f"استرداد وجه فاکتور {s['invoice_number']}"
             )
@@ -5540,11 +5851,12 @@ class MainWindow(QMainWindow):
             return
         items = self.db.conn.execute("SELECT * FROM quote_items WHERE quote_id = ?", (quote_id,)).fetchall()
         cur = self.currency()
+        total = float(qr["total_amount"])
         dlg = DialogShell(
             f"تبدیل پیش‌فاکتور {qr['quote_number']} به فاکتور فروش",
-            f"مشتری: {qr['customer_name']}  •  مبلغ قابل پرداخت: {fmt_money(qr['total_amount'], cur)}",
+            f"مشتری: {qr['customer_name']}  •  مبلغ قابل پرداخت: {fmt_money(total, cur)}",
             parent=self,
-            width=480,
+            width=680,
             ok_text="تأیید و صدور فاکتور",
         )
         pay_m = QComboBox()
@@ -5552,17 +5864,73 @@ class MainWindow(QMainWindow):
         acc_c = QComboBox()
         for a in self.db.list_accounts():
             acc_c.addItem(f"{a['name']} ({fmt_money(a['balance'])})", a["id"])
-        paid_e = MoneyInput(cur, initial=float(qr["total_amount"]))
-        dlg.add_two_col(("روش پرداخت", pay_m), ("حساب/صندوق واریزی", acc_c))
-        dlg.add_field(f"مبلغ دریافت‌شده ({cur})", paid_e)
-        dlg.ok_btn.clicked.connect(dlg.accept)
-        dlg.finalize_height()
+        paid_e = MoneyInput(cur, initial=total)
+        acc_field = make_field("حساب/صندوق واریزی", acc_c)
+        paid_field = make_field(f"مبلغ دریافت‌شده ({cur})", paid_e)
+
+        top_pay = QHBoxLayout()
+        top_pay.setSpacing(12)
+        top_pay.addWidget(make_field("روش پرداخت", pay_m), 1)
+        top_pay.addWidget(acc_field, 2)
+        dlg.body_layout.addLayout(top_pay)
+        dlg.body_layout.addWidget(paid_field)
+
+        split_box = SplitPaymentBox(self.db, cur, mode="sale")
+        split_box.set_total(total)
+        split_box.setVisible(False)
+        dlg.body_layout.addWidget(split_box)
+
+        def on_q_method(m: str) -> None:
+            is_sp = m == "ترکیبی"
+            acc_field.setVisible(not is_sp)
+            paid_field.setVisible(not is_sp)
+            split_box.setVisible(is_sp)
+            if m == "نسیه":
+                paid_e.clear()
+                paid_e.setEnabled(False)
+            else:
+                paid_e.setEnabled(True)
+                if not is_sp and paid_e.is_empty():
+                    paid_e.setValue(total)
+            dlg.finalize_height(520 if is_sp else 380)
+
+        def on_confirm_q() -> None:
+            m = pay_m.currentText()
+            if m == "ترکیبی":
+                err = split_box.validate(total)
+                if err:
+                    QMessageBox.warning(dlg, "خطا در پرداخت ترکیبی", err)
+                    return
+                _, paid_chk, rem_chk, _ = split_box.parts_and_json(total)
+            elif m == "نسیه":
+                paid_chk, rem_chk = 0.0, total
+            else:
+                paid_chk = min(total, paid_e.value())
+                rem_chk = max(0.0, total - paid_chk)
+            if rem_chk > 0 and not qr["customer_id"] and qr["customer_name"] == "مشتری حضوری":
+                QMessageBox.warning(dlg, "خطا", "برای فروش نسیه یا باقیمانده، نام مشتری باید مشخص باشد.")
+                return
+            dlg.accept()
+
+        pay_m.currentTextChanged.connect(on_q_method)
+        dlg.ok_btn.clicked.connect(on_confirm_q)
+        dlg.finalize_height(380)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
 
-        total = float(qr["total_amount"])
-        paid = min(total, paid_e.value())
-        rem = max(0.0, total - paid)
+        method_sel = pay_m.currentText()
+        split_parts: list[dict[str, Any]] = []
+        pay_details_json = ""
+        if method_sel == "ترکیبی":
+            split_parts, paid, rem, pay_details_json = split_box.parts_and_json(total)
+            acc_id = split_parts[0]["account_id"] if split_parts else None
+        elif method_sel == "نسیه":
+            paid, rem, acc_id = 0.0, total, None
+        else:
+            paid = min(total, paid_e.value())
+            rem = max(0.0, total - paid)
+            acc_id = acc_c.currentData() if paid > 0 else None
+
         status = "تسویه‌شده" if rem <= 0.5 else ("پرداخت جزئی" if paid > 0 else "نسیه")
         today_iso = date.today().isoformat()
         cnt = self.db.conn.execute("SELECT COUNT(*) FROM sales").fetchone()[0] + 101
@@ -5570,18 +5938,17 @@ class MainWindow(QMainWindow):
         total_cost = sum(float(it["buy_price"]) * float(it["quantity"]) for it in items)
         after_disc = float(qr["subtotal"]) - float(qr["discount_amount"])
         gross_profit = after_disc - total_cost
-        acc_id = acc_c.currentData()
 
         c_cur = self.db.conn.execute(
             """INSERT INTO sales (invoice_number, sale_date, customer_id, customer_name, customer_phone,
                subtotal, discount_amount, tax_percent, tax_amount, total_amount, total_cost, gross_profit, net_profit,
-               paid_amount, remaining_amount, payment_method, account_id, status, notes)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               paid_amount, remaining_amount, payment_method, account_id, status, notes, payment_details)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 inv, today_iso, qr["customer_id"], qr["customer_name"], qr["customer_phone"],
                 qr["subtotal"], qr["discount_amount"], qr["tax_percent"], qr["tax_amount"],
                 total, total_cost, gross_profit, gross_profit,
-                paid, rem, pay_m.currentText(), acc_id, status, f"تبدیل‌شده از پیش‌فاکتور {qr['quote_number']}",
+                paid, rem, method_sel, acc_id, status, f"تبدیل‌شده از پیش‌فاکتور {qr['quote_number']}", pay_details_json,
             ),
         )
         sale_id = c_cur.lastrowid
@@ -5606,7 +5973,12 @@ class MainWindow(QMainWindow):
                 "UPDATE customers SET total_purchased = total_purchased + ?, balance = balance + ? WHERE id = ?",
                 (total, rem, qr["customer_id"]),
             )
-        if paid > 0:
+        if split_parts:
+            for pt in split_parts:
+                self.db.record_treasury(
+                    pt["account_id"], today_iso, "ورود", "فروش کالا", pt["amount"], "sale", sale_id, f"فاکتور فروش {inv} ({pt['method']})"
+                )
+        elif paid > 0:
             self.db.record_treasury(acc_id, today_iso, "ورود", "فروش کالا", paid, "sale", sale_id, f"فاکتور فروش {inv}")
         self.db.conn.execute("UPDATE quotes SET status = 'تبدیل‌شده', converted_sale_id = ? WHERE id = ?", (sale_id, quote_id))
         self.db.conn.commit()
@@ -5651,7 +6023,16 @@ class MainWindow(QMainWindow):
                        total_commission = MAX(0, total_commission - ?) WHERE id = ?""",
                     (s["total_amount"], s["commission_amount"], s["referrer_id"]),
                 )
-            if float(s["paid_amount"] or 0) > 0:
+            p_det = parse_payment_details(s["payment_details"] if "payment_details" in s.keys() else "")
+            p_parts = p_det.get("parts") or []
+            if p_parts:
+                for pt in p_parts:
+                    amt = float(pt.get("amount") or 0)
+                    if amt > 0:
+                        self.db.record_treasury(
+                            pt.get("account_id"), today_iso, "خروج", "حذف فاکتور فروش", amt, "sale_delete", sale_id, f"برگشت وجه حذف فاکتور {s['invoice_number']} ({pt.get('method', '')})"
+                        )
+            elif float(s["paid_amount"] or 0) > 0:
                 self.db.record_treasury(
                     s["account_id"], today_iso, "خروج", "حذف فاکتور فروش", float(s["paid_amount"]), "sale_delete", sale_id, f"برگشت وجه حذف فاکتور {s['invoice_number']}"
                 )
@@ -6099,7 +6480,16 @@ class MainWindow(QMainWindow):
                 "UPDATE suppliers SET total_supplied = MAX(0, total_supplied - ?), balance = MAX(0, balance - ?) WHERE id = ?",
                 (p["total_amount"], p["remaining_amount"], p["supplier_id"]),
             )
-        if float(p["paid_amount"] or 0) > 0:
+        p_det = parse_payment_details(p["payment_details"] if "payment_details" in p.keys() else "")
+        p_parts = p_det.get("parts") or []
+        if p_parts:
+            for pt in p_parts:
+                amt = float(pt.get("amount") or 0)
+                if amt > 0:
+                    self.db.record_treasury(
+                        pt.get("account_id"), today_iso, "ورود", "حذف فاکتور خرید", amt, "purchase_delete", purchase_id, f"برگشت وجه حذف خرید {p['invoice_number']} ({pt.get('method', '')})"
+                    )
+        elif float(p["paid_amount"] or 0) > 0:
             self.db.record_treasury(
                 p["account_id"], today_iso, "ورود", "حذف فاکتور خرید", float(p["paid_amount"]), "purchase_delete", purchase_id, f"برگشت وجه حذف خرید {p['invoice_number']}"
             )
