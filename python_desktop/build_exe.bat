@@ -25,15 +25,35 @@ if not exist "requirements.txt" (
 )
 
 set "PY_CMD="
-where python >nul 2>&1 && set "PY_CMD=python"
+
+rem Try real python on PATH (ignore Microsoft Store stub which fails --version)
+python --version >nul 2>&1
+if not errorlevel 1 set "PY_CMD=python"
+
+rem Try Windows py launcher
 if not defined PY_CMD (
-    where py >nul 2>&1 && set "PY_CMD=py -3"
+    py -3 --version >nul 2>&1
+    if not errorlevel 1 set "PY_CMD=py -3"
+)
+
+rem Scan common Python installation folders
+if not defined PY_CMD (
+    for %%V in (313 312 311 310) do (
+        if not defined PY_CMD if exist "%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe" set "PY_CMD="%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe""
+        if not defined PY_CMD if exist "C:\Program Files\Python%%V\python.exe" set "PY_CMD="C:\Program Files\Python%%V\python.exe""
+        if not defined PY_CMD if exist "C:\Python%%V\python.exe" set "PY_CMD="C:\Python%%V\python.exe""
+    )
 )
 
 if not defined PY_CMD (
-    echo [ERROR] Python 3.10+ is not installed or not in PATH.
-    echo Download Python from https://www.python.org/downloads/
-    echo IMPORTANT: Check "Add python.exe to PATH" during installation.
+    echo [ERROR] Python 3.10 or newer is NOT installed on this computer.
+    echo.
+    echo Please follow these steps once:
+    echo   1. Download Python from: https://www.python.org/downloads/
+    echo   2. Open the installer.
+    echo   3. IMPORTANT: Check the box "Add python.exe to PATH" at the bottom.
+    echo   4. Click "Install Now".
+    echo   5. After installation finishes, run build_exe.bat again.
     echo.
     pause
     exit /b 1

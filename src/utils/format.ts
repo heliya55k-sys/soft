@@ -128,6 +128,54 @@ export function parseSafeNum(input: string | number): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+export function formatInputNumber(input: number | string): string {
+  const n = Math.max(0, Math.round(parseSafeNum(input)));
+  return n > 0 ? n.toLocaleString('en-US') : '';
+}
+
+const FA_ONES = ['', 'یک', 'دو', 'سه', 'چهار', 'پنج', 'شش', 'هفت', 'هشت', 'نه'];
+const FA_TEENS = ['ده', 'یازده', 'دوازده', 'سیزده', 'چهارده', 'پانزده', 'شانزده', 'هفده', 'هجده', 'نوزده'];
+const FA_TENS = ['', '', 'بیست', 'سی', 'چهل', 'پنجاه', 'شصت', 'هفتاد', 'هشتاد', 'نود'];
+const FA_HUNDREDS = ['', 'صد', 'دویست', 'سیصد', 'چهارصد', 'پانصد', 'ششصد', 'هفتصد', 'هشتصد', 'نهصد'];
+const FA_SCALES = ['', 'هزار', 'میلیون', 'میلیارد', 'تریلیون'];
+
+function threeDigitsFa(n: number): string {
+  const parts: string[] = [];
+  const h = Math.floor(n / 100);
+  const rem = n % 100;
+  if (h) parts.push(FA_HUNDREDS[h]);
+  if (rem >= 10 && rem <= 19) {
+    parts.push(FA_TEENS[rem - 10]);
+  } else {
+    const t = Math.floor(rem / 10);
+    const o = rem % 10;
+    if (t) parts.push(FA_TENS[t]);
+    if (o) parts.push(FA_ONES[o]);
+  }
+  return parts.join(' و ');
+}
+
+export function numberToPersianWords(value: number): string {
+  const safe = Number.isFinite(value) ? Math.round(value) : 0;
+  if (safe === 0) return 'صفر';
+  const neg = safe < 0;
+  let n = Math.abs(safe);
+  const groups: string[] = [];
+  let idx = 0;
+  while (n > 0 && idx < FA_SCALES.length) {
+    const chunk = n % 1000;
+    if (chunk) {
+      const words = threeDigitsFa(chunk);
+      const scale = FA_SCALES[idx];
+      groups.push(scale ? `${words} ${scale}` : words);
+    }
+    n = Math.floor(n / 1000);
+    idx += 1;
+  }
+  const text = groups.reverse().join(' و ');
+  return neg ? `منفی ${text}` : text;
+}
+
 export function clampStr(value: string | undefined | null, maxLen: number): string {
   if (!value) return '';
   return String(value).trim().slice(0, maxLen);

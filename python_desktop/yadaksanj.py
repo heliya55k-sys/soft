@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QDate
+from PySide6.QtCore import Qt, QDate, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -72,6 +72,77 @@ def fmt_money(val: float | int, currency: str = "") -> str:
     if n < 0:
         s = f"-{s}"
     return f"{s} {currency}".strip()
+
+
+_DIGIT_MAP = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def normalize_barcode(val: str) -> str:
+    return (val or "").translate(_DIGIT_MAP).strip()
+
+
+_FA_ONES = ["", "یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت", "نه"]
+_FA_TEENS = ["ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده", "هفده", "هجده", "نوزده"]
+_FA_TENS = ["", "", "بیست", "سی", "چهل", "پنجاه", "شصت", "هفتاد", "هشتاد", "نود"]
+_FA_HUNDREDS = ["", "صد", "دویست", "سیصد", "چهارصد", "پانصد", "ششصد", "هفتصد", "هشتصد", "نهصد"]
+_FA_SCALES = ["", "هزار", "میلیون", "میلیارد", "تریلیون"]
+
+
+def _three_digits_fa(n: int) -> str:
+    parts: list[str] = []
+    h = n // 100
+    rem = n % 100
+    if h:
+        parts.append(_FA_HUNDREDS[h])
+    if 10 <= rem <= 19:
+        parts.append(_FA_TEENS[rem - 10])
+    else:
+        t = rem // 10
+        o = rem % 10
+        if t:
+            parts.append(_FA_TENS[t])
+        if o:
+            parts.append(_FA_ONES[o])
+    return " و ".join(parts)
+
+
+def number_to_persian_words(value: float | int) -> str:
+    try:
+        n = int(round(float(value or 0)))
+    except (TypeError, ValueError):
+        return ""
+    if n == 0:
+        return "صفر"
+    neg = n < 0
+    n = abs(n)
+    groups: list[str] = []
+    scale_idx = 0
+    while n > 0 and scale_idx < len(_FA_SCALES):
+        chunk = n % 1000
+        if chunk:
+            words = _three_digits_fa(chunk)
+            scale = _FA_SCALES[scale_idx]
+            groups.append(f"{words} {scale}".strip())
+        n //= 1000
+        scale_idx += 1
+    result = " و ".join(reversed(groups))
+    return f"منفی {result}" if neg else result
+
+
+def format_num_str(raw: str, allow_decimal: bool = False) -> str:
+    clean = normalize_barcode(raw).replace(",", "").replace("،", "").replace(" ", "")
+    if not clean:
+        return ""
+    if allow_decimal and "." in clean:
+        int_part, dec_part = clean.split(".", 1)
+        int_digits = "".join(ch for ch in int_part if ch.isdigit())
+        dec_digits = "".join(ch for ch in dec_part if ch.isdigit())[:3]
+        int_fmt = f"{int(int_digits):,}" if int_digits else "0"
+        return f"{int_fmt}.{dec_digits}"
+    digits = "".join(ch for ch in clean if ch.isdigit())
+    if not digits:
+        return ""
+    return f"{int(digits):,}"
 
 
 def hash_password(salt: str, password: str) -> str:
@@ -182,6 +253,7 @@ class Database:
             CREATE TABLE IF NOT EXISTS products (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 code TEXT NOT NULL,
+                barcode TEXT DEFAULT '',
                 name TEXT NOT NULL,
                 category TEXT NOT NULL,
                 brand TEXT DEFAULT '',
@@ -350,9 +422,55 @@ class Database:
                 ("admin", salt, hash_password(salt, "1234")),
             )
 
+        # Safe migration: add barcode column to older databases
+        cols = {r[1] for r in cur.execute("PRAGMA table_info(products)").fetchall()}
+        if "barcode" not in cols:
+            cur.execute("ALTER TABLE products ADD COLUMN barcode TEXT DEFAULT ''")
+
         if not cur.execute("SELECT id FROM settings WHERE id = 1").fetchone():
             cur.execute("INSERT INTO settings (id) VALUES (1)")
 
+        self.conn.commit()
+
+    def find_product_by_barcode(self, raw: str) -> dict[str, Any] | None:
+        code = normalize_barcode(raw)
+        if not code:
+            return None
+        row = self.conn.execute(
+            "SELECT * FROM products WHERE LOWER(TRIM(barcode)) = LOWER(?) AND TRIM(barcode) != '' LIMIT 1",
+            (code,),
+        ).fetchone()
+        if not row:
+            row = self.conn.execute(
+                "SELECT * FROM products WHERE LOWER(TRIM(code)) = LOWER(?) LIMIT 1",
+                (code,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def clear_all_data(self) -> None:
+        cur = self.conn.cursor()
+        for tbl in (
+            "sale_items",
+            "sales",
+            "purchase_items",
+            "purchases",
+            "expenses",
+            "cheques",
+            "payments",
+            "products",
+            "customers",
+            "suppliers",
+            "referrers",
+        ):
+            cur.execute(f"DELETE FROM {tbl}")
+        if cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'").fetchone():
+            cur.execute(
+                """DELETE FROM sqlite_sequence WHERE name IN (
+                    'sale_items','sales','purchase_items','purchases','expenses',
+                    'cheques','payments','products','customers','suppliers','referrers'
+                )"""
+            )
+        cur.execute("UPDATE settings SET seeded = 0 WHERE id = 1")
         self.conn.commit()
 
     def verify_login(self, username: str, password: str) -> bool:
@@ -399,15 +517,15 @@ class Database:
         d10 = (date.today() - timedelta(days=10)).isoformat()
 
         cur.executemany(
-            """INSERT INTO products (code, name, category, brand, car_model, shelf, unit, stock, min_stock, avg_buy_price, sale_price)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO products (code, barcode, name, category, brand, car_model, shelf, unit, stock, min_stock, avg_buy_price, sale_price)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             [
-                ("BP-405", "لنت ترمز جلو پژو ۴۰۵ / پارس / سمند", "لنت و سیستم ترمز", "تکستار", "پژو ۴۰۵، پارس، سمند", "A-01", "دست", 18, 5, 620000, 850000),
-                ("TB-206", "کیت تسمه تایم پژو ۲۰۶ تیپ ۵ / دنا", "تسمه و هرزگرد", "پاورگریپ", "پژو ۲۰۶، ۲۰۷، دنا", "B-04", "ست", 7, 4, 1450000, 1920000),
-                ("OF-101", "فیلتر روغن سرکان پایه کوتاه", "فیلتر و مصرفی", "سرکان", "پراید، تیبا، کوییک", "C-02", "عدد", 42, 10, 95000, 145000),
-                ("SP-NGK", "شمع خودرو سوزنی ایریدیوم", "برقی و سنسورها", "NGK", "پژو ۲۰۶، دنا، ال۹۰", "D-01", "دست", 9, 4, 1180000, 1550000),
-                ("CL-206", "کیت کامل دیسک و صفحه کلاچ ۲۰۶", "گیربکس و کلاچ", "والئو", "پژو ۲۰۶ تیپ ۲ و ۵", "E-03", "ست", 3, 4, 3800000, 4650000),
-                ("SH-TIBA", "کمک فنر جلو تیبا / کوییک / ساینا", "جلوبندی و تعلیق", "عظام", "تیبا، کوییک، ساینا", "A-09", "عدد", 2, 4, 1120000, 1490000),
+                ("BP-405", "6260000100011", "لنت ترمز جلو پژو ۴۰۵ / پارس / سمند", "لنت و سیستم ترمز", "تکستار", "پژو ۴۰۵، پارس، سمند", "A-01", "دست", 18, 5, 620000, 850000),
+                ("TB-206", "6260000100028", "کیت تسمه تایم پژو ۲۰۶ تیپ ۵ / دنا", "تسمه و هرزگرد", "پاورگریپ", "پژو ۲۰۶، ۲۰۷، دنا", "B-04", "ست", 7, 4, 1450000, 1920000),
+                ("OF-101", "6260000100035", "فیلتر روغن سرکان پایه کوتاه", "فیلتر و مصرفی", "سرکان", "پراید، تیبا، کوییک", "C-02", "عدد", 42, 10, 95000, 145000),
+                ("SP-NGK", "6260000100042", "شمع خودرو سوزنی ایریدیوم", "برقی و سنسورها", "NGK", "پژو ۲۰۶، دنا، ال۹۰", "D-01", "دست", 9, 4, 1180000, 1550000),
+                ("CL-206", "6260000100059", "کیت کامل دیسک و صفحه کلاچ ۲۰۶", "گیربکس و کلاچ", "والئو", "پژو ۲۰۶ تیپ ۲ و ۵", "E-03", "ست", 3, 4, 3800000, 4650000),
+                ("SH-TIBA", "6260000100066", "کمک فنر جلو تیبا / کوییک / ساینا", "جلوبندی و تعلیق", "عظام", "تیبا، کوییک، ساینا", "A-09", "عدد", 2, 4, 1120000, 1490000),
             ],
         )
         cur.executemany(
@@ -480,13 +598,24 @@ class Database:
 
 
 STYLESHEET = """
-QMainWindow, QWidget {
+QMainWindow, QDialog {
     background-color: #f8fafc;
     color: #0f172a;
     font-size: 13px;
 }
+QWidget {
+    color: #0f172a;
+    font-size: 13px;
+}
+QLabel, QCheckBox {
+    background-color: transparent;
+}
 #Sidebar {
     background-color: #0f172a;
+    color: #e2e8f0;
+}
+#Sidebar QLabel {
+    background-color: transparent;
     color: #e2e8f0;
 }
 #Sidebar QPushButton {
@@ -511,6 +640,10 @@ QMainWindow, QWidget {
     background-color: #ffffff;
     border-bottom: 1px solid #e2e8f0;
 }
+#TopBar QLabel {
+    background-color: transparent;
+    color: #0f172a;
+}
 QFrame[card="true"] {
     background-color: #ffffff;
     border: 1px solid #e2e8f0;
@@ -521,7 +654,7 @@ QPushButton[primary="true"] {
     color: #ffffff;
     border: none;
     border-radius: 8px;
-    padding: 8px 16px;
+    padding: 8px 18px;
     font-weight: 600;
 }
 QPushButton[primary="true"]:hover {
@@ -533,6 +666,7 @@ QPushButton[secondary="true"] {
     border: 1px solid #cbd5e1;
     border-radius: 8px;
     padding: 7px 14px;
+    font-weight: 500;
 }
 QPushButton[secondary="true"]:hover {
     background-color: #f1f5f9;
@@ -543,6 +677,10 @@ QPushButton[danger="true"] {
     border: none;
     border-radius: 8px;
     padding: 7px 14px;
+    font-weight: 600;
+}
+QPushButton[danger="true"]:hover {
+    background-color: #b91c1c;
 }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit, QTextEdit {
     background-color: #ffffff;
@@ -552,7 +690,11 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit, QTextEdit {
     color: #0f172a;
 }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QTextEdit:focus {
-    border: 1px solid #1d4ed8;
+    border: 1.5px solid #1d4ed8;
+}
+QComboBox::drop-down {
+    border: none;
+    width: 24px;
 }
 QTableWidget {
     background-color: #ffffff;
@@ -571,6 +713,175 @@ QHeaderView::section {
     padding: 8px;
 }
 """
+
+
+class MoneyInput(QWidget):
+    """Live 3-digit comma-separated money input with Persian words underneath."""
+    valueChanged = Signal(float)
+
+    def __init__(
+        self,
+        currency: str = "تومان",
+        initial: float = 0,
+        placeholder: str = "0",
+        show_words: bool = True,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.currency = currency
+        self.show_words = show_words
+        self._updating = False
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(3)
+
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText(placeholder)
+        self.edit.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.edit.setStyleSheet("font-weight: 600; font-size: 13px;")
+        lay.addWidget(self.edit)
+
+        self.words_lbl = QLabel("")
+        self.words_lbl.setWordWrap(True)
+        self.words_lbl.setStyleSheet("color: #1d4ed8; font-size: 11px; padding: 0 2px; background: transparent;")
+        self.words_lbl.setVisible(show_words)
+        lay.addWidget(self.words_lbl)
+
+        self.edit.textEdited.connect(self._on_edited)
+        if initial and initial > 0:
+            self.setValue(initial)
+        else:
+            self._update_words()
+
+    def _on_edited(self, text: str) -> None:
+        if self._updating:
+            return
+        self._updating = True
+        try:
+            pos = self.edit.cursorPosition()
+            digits_before = sum(1 for ch in normalize_barcode(text[:pos]) if ch.isdigit())
+            formatted = format_num_str(text, allow_decimal=False)
+            self.edit.setText(formatted)
+            # Restore cursor after the same number of digits
+            new_pos = 0
+            seen = 0
+            for idx, ch in enumerate(formatted):
+                if seen >= digits_before:
+                    break
+                if ch.isdigit():
+                    seen += 1
+                new_pos = idx + 1
+            self.edit.setCursorPosition(new_pos)
+            self._update_words()
+            self.valueChanged.emit(self.value())
+        finally:
+            self._updating = False
+
+    def _update_words(self) -> None:
+        if not self.show_words:
+            return
+        val = int(round(self.value()))
+        if val > 0:
+            suffix = f" {self.currency}" if self.currency else ""
+            self.words_lbl.setText(f"{number_to_persian_words(val)}{suffix}")
+            self.words_lbl.setVisible(True)
+        else:
+            self.words_lbl.setText("")
+            self.words_lbl.setVisible(False)
+
+    def setCurrency(self, currency: str) -> None:
+        self.currency = currency
+        self._update_words()
+
+    def setShowWords(self, show: bool) -> None:
+        self.show_words = show
+        self.words_lbl.setVisible(show and self.value() > 0)
+        self._update_words()
+
+    def is_empty(self) -> bool:
+        return not normalize_barcode(self.edit.text()).replace(",", "").strip()
+
+    def value(self) -> float:
+        raw = normalize_barcode(self.edit.text()).replace(",", "").replace("،", "").strip()
+        if not raw:
+            return 0.0
+        try:
+            return float(raw)
+        except ValueError:
+            return 0.0
+
+    def setValue(self, val: float | int) -> None:
+        self._updating = True
+        try:
+            n = int(round(float(val or 0)))
+            self.edit.setText(f"{n:,}" if n > 0 else "")
+            self._update_words()
+            self.valueChanged.emit(float(max(0, n)))
+        finally:
+            self._updating = False
+
+    def clear(self) -> None:
+        self.setValue(0)
+
+
+class QtyInput(QLineEdit):
+    """Clean integer/optional-decimal input without ugly .00 suffix or spinbox arrows."""
+    def __init__(self, initial: float = 0, allow_decimal: bool = True, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.allow_decimal = allow_decimal
+        self._updating = False
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.setStyleSheet("font-weight: 600;")
+        self.textEdited.connect(self._on_edited)
+        self.setValue(initial)
+
+    def _on_edited(self, text: str) -> None:
+        if self._updating:
+            return
+        self._updating = True
+        try:
+            formatted = format_num_str(text, allow_decimal=self.allow_decimal)
+            self.setText(formatted)
+        finally:
+            self._updating = False
+
+    def value(self) -> float:
+        raw = normalize_barcode(self.text()).replace(",", "").replace("،", "").strip()
+        if not raw:
+            return 0.0
+        try:
+            return float(raw)
+        except ValueError:
+            return 0.0
+
+    def setValue(self, val: float | int) -> None:
+        self._updating = True
+        try:
+            f = float(val or 0)
+            if f == int(f):
+                self.setText(f"{int(f):,}")
+            else:
+                int_p, dec_p = f"{f:g}".split(".", 1)
+                self.setText(f"{int(int_p):,}.{dec_p}")
+        finally:
+            self._updating = False
+
+
+def style_dialog_buttons(ok_btn: QPushButton, cancel_btn: QPushButton) -> None:
+    ok_btn.setProperty("primary", True)
+    ok_btn.setAutoDefault(False)
+    ok_btn.setDefault(False)
+    ok_btn.setMinimumHeight(36)
+    cancel_btn.setProperty("secondary", True)
+    cancel_btn.setAutoDefault(False)
+    cancel_btn.setDefault(False)
+    cancel_btn.setMinimumHeight(36)
+    for b in (ok_btn, cancel_btn):
+        b.style().unpolish(b)
+        b.style().polish(b)
 
 
 def make_card(title: str, value: str, subtitle: str = "", value_color: str = "#0f172a") -> QFrame:
@@ -710,8 +1021,7 @@ class SaleDialog(QDialog):
         for k, v in COMMISSION_LABELS.items():
             self.comm_type.addItem(v, k)
         self.comm_type.currentIndexChanged.connect(self.recalc)
-        self.comm_val = QDoubleSpinBox()
-        self.comm_val.setMaximum(1_000_000_000)
+        self.comm_val = MoneyInput(self.currency, initial=0, placeholder="0", show_words=False)
         self.comm_val.valueChanged.connect(self.recalc)
         self.ref_note = QLineEdit()
         self.ref_note.setPlaceholderText("یادداشت معرفی...")
@@ -724,15 +1034,39 @@ class SaleDialog(QDialog):
         cl.addWidget(self.show_ref_print)
         lay.addWidget(comm_box)
 
+        # Barcode scanner quick-add bar
+        scan_box = QFrame()
+        scan_box.setProperty("card", True)
+        sl = QHBoxLayout(scan_box)
+        sl.setContentsMargins(12, 8, 12, 8)
+        scan_lbl = QLabel("اسکن با بارکدخوان:")
+        scan_lbl.setStyleSheet("font-weight: 600; color: #1d4ed8; border: none;")
+        self.barcode_edit = QLineEdit()
+        self.barcode_edit.setPlaceholderText("بارکد را اسکن کنید یا کد فنی را بزنید و Enter فشار دهید...")
+        self.barcode_edit.setStyleSheet("border: 1.5px solid #3b82f6; background: #eff6ff; font-weight: 600;")
+        self.barcode_edit.returnPressed.connect(self.scan_barcode)
+        btn_scan = QPushButton("افزودن با بارکد")
+        btn_scan.setProperty("secondary", True)
+        btn_scan.setAutoDefault(False)
+        btn_scan.setDefault(False)
+        btn_scan.clicked.connect(self.scan_barcode)
+        self.scan_status = QLabel("")
+        self.scan_status.setStyleSheet("font-size: 12px; font-weight: 600; border: none;")
+        sl.addWidget(scan_lbl)
+        sl.addWidget(self.barcode_edit, 1)
+        sl.addWidget(btn_scan)
+        lay.addWidget(scan_box)
+        lay.addWidget(self.scan_status)
+
         # Add product bar
         pick = QHBoxLayout()
         self.prod_combo = QComboBox()
-        self.qty_spin = QDoubleSpinBox()
-        self.qty_spin.setMinimum(1)
-        self.qty_spin.setMaximum(9999)
-        self.qty_spin.setValue(1)
+        self.qty_spin = QtyInput(1, allow_decimal=True)
+        self.qty_spin.setFixedWidth(90)
         btn_add_line = QPushButton("+ افزودن قطعه به فاکتور")
         btn_add_line.setProperty("primary", True)
+        btn_add_line.setAutoDefault(False)
+        btn_add_line.setDefault(False)
         btn_add_line.clicked.connect(self.add_line)
         pick.addWidget(self.prod_combo, 1)
         pick.addWidget(QLabel("تعداد:"))
@@ -747,32 +1081,38 @@ class SaleDialog(QDialog):
 
         # Payment & Summary
         pay_row = QGridLayout()
-        self.disc_spin = QDoubleSpinBox()
-        self.disc_spin.setMaximum(1_000_000_000)
+        self.disc_spin = MoneyInput(self.currency, initial=0, placeholder="0")
         self.disc_spin.valueChanged.connect(self.recalc)
         self.method_combo = QComboBox()
         self.method_combo.addItems(PAYMENT_METHODS)
         self.method_combo.currentTextChanged.connect(self.recalc)
-        self.paid_edit = QLineEdit()
-        self.paid_edit.setPlaceholderText("خالی = تسویه کامل")
-        pay_row.addWidget(QLabel(f"تخفیف فاکتور ({self.currency}):"), 0, 0)
+        self.paid_edit = MoneyInput(self.currency, initial=0, placeholder="خالی = تسویه کامل")
+        pay_row.addWidget(QLabel(f"تخفیف فاکتور ({self.currency}):"), 0, 0, Qt.AlignmentFlag.AlignTop)
         pay_row.addWidget(self.disc_spin, 0, 1)
-        pay_row.addWidget(QLabel("روش پرداخت:"), 0, 2)
-        pay_row.addWidget(self.method_combo, 0, 3)
-        pay_row.addWidget(QLabel("مبلغ دریافتی:"), 0, 4)
+        pay_row.addWidget(QLabel("روش پرداخت:"), 0, 2, Qt.AlignmentFlag.AlignTop)
+        pay_row.addWidget(self.method_combo, 0, 3, Qt.AlignmentFlag.AlignTop)
+        pay_row.addWidget(QLabel("مبلغ دریافتی:"), 0, 4, Qt.AlignmentFlag.AlignTop)
         pay_row.addWidget(self.paid_edit, 0, 5)
         lay.addLayout(pay_row)
 
+        summary_box = QFrame()
+        summary_box.setStyleSheet("QFrame { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; }")
+        sum_lay = QVBoxLayout(summary_box)
+        sum_lay.setContentsMargins(14, 10, 14, 10)
+        sum_lay.setSpacing(4)
         self.summary_lbl = QLabel("")
-        self.summary_lbl.setStyleSheet("font-size: 13px; font-weight: 600; padding: 8px; background: #f1f5f9; border-radius: 8px;")
-        lay.addWidget(self.summary_lbl)
+        self.summary_lbl.setStyleSheet("font-size: 13px; font-weight: 700; color: #0f172a; border: none;")
+        self.summary_words_lbl = QLabel("")
+        self.summary_words_lbl.setStyleSheet("font-size: 12px; color: #1d4ed8; font-weight: 600; border: none;")
+        sum_lay.addWidget(self.summary_lbl)
+        sum_lay.addWidget(self.summary_words_lbl)
+        lay.addWidget(summary_box)
 
         btns = QHBoxLayout()
         btn_cancel = QPushButton("انصراف")
-        btn_cancel.setProperty("secondary", True)
-        btn_cancel.clicked.connect(self.reject)
         btn_save = QPushButton("ثبت نهایی فاکتور فروش")
-        btn_save.setProperty("primary", True)
+        style_dialog_buttons(btn_save, btn_cancel)
+        btn_cancel.clicked.connect(self.reject)
         btn_save.clicked.connect(self.save_sale)
         btns.addStretch()
         btns.addWidget(btn_cancel)
@@ -781,6 +1121,7 @@ class SaleDialog(QDialog):
 
         self.load_selectors()
         self.recalc()
+        self.barcode_edit.setFocus()
 
     def load_selectors(self) -> None:
         self.cust_combo.clear()
@@ -829,30 +1170,65 @@ class SaleDialog(QDialog):
                         self.ref_combo.setCurrentIndex(i)
                         break
 
+    def scan_barcode(self) -> None:
+        raw = self.barcode_edit.text().strip()
+        if not raw:
+            return
+        self.barcode_edit.clear()
+        p = self.db.find_product_by_barcode(raw)
+        if not p:
+            QApplication.beep()
+            self.scan_status.setStyleSheet("font-size: 12px; font-weight: 600; color: #dc2626; border: none;")
+            self.scan_status.setText(f"قطعه با بارکد / کد «{normalize_barcode(raw)}» در انبار پیدا نشد.")
+            self.barcode_edit.setFocus()
+            return
+        self._append_or_increment_product(p, 1.0, from_scanner=True)
+        self.barcode_edit.setFocus()
+
+    def _append_or_increment_product(self, p: dict[str, Any], qty: float, from_scanner: bool = False) -> None:
+        existing = next((l for l in self.lines if l["product_id"] == p["id"]), None)
+        current_qty = existing["quantity"] if existing else 0.0
+        if current_qty + qty > p["stock"]:
+            QApplication.beep()
+            msg = f"موجودی «{p['name']}» فقط {p['stock']:g} {p['unit']} است."
+            if from_scanner:
+                self.scan_status.setStyleSheet("font-size: 12px; font-weight: 600; color: #b45309; border: none;")
+                self.scan_status.setText(msg)
+            else:
+                QMessageBox.warning(self, "کمبود موجودی", msg)
+            return
+        if existing:
+            existing["quantity"] += qty
+            existing["line_total"] = existing["quantity"] * existing["sale_price"]
+            existing["line_profit"] = existing["line_total"] - existing["quantity"] * existing["buy_price"]
+            new_qty = existing["quantity"]
+        else:
+            line_total = qty * p["sale_price"]
+            line_profit = line_total - qty * p["avg_buy_price"]
+            self.lines.append(
+                {
+                    "product_id": p["id"],
+                    "code": p["code"],
+                    "name": p["name"],
+                    "unit": p["unit"],
+                    "quantity": qty,
+                    "buy_price": p["avg_buy_price"],
+                    "sale_price": p["sale_price"],
+                    "line_total": line_total,
+                    "line_profit": line_profit,
+                }
+            )
+            new_qty = qty
+        if from_scanner:
+            self.scan_status.setStyleSheet("font-size: 12px; font-weight: 600; color: #059669; border: none;")
+            self.scan_status.setText(f"افزوده شد: {p['name']} (تعداد در فاکتور: {new_qty:g} {p['unit']})")
+        self.refresh_table()
+
     def add_line(self) -> None:
         p = self.prod_combo.currentData()
         if not isinstance(p, dict):
             return
-        qty = float(self.qty_spin.value())
-        if qty > p["stock"]:
-            QMessageBox.warning(self, "کمبود موجودی", f"موجودی «{p['name']}» فقط {p['stock']:g} {p['unit']} است.")
-            return
-        line_total = qty * p["sale_price"]
-        line_profit = line_total - qty * p["avg_buy_price"]
-        self.lines.append(
-            {
-                "product_id": p["id"],
-                "code": p["code"],
-                "name": p["name"],
-                "unit": p["unit"],
-                "quantity": qty,
-                "buy_price": p["avg_buy_price"],
-                "sale_price": p["sale_price"],
-                "line_total": line_total,
-                "line_profit": line_profit,
-            }
-        )
-        self.refresh_table()
+        self._append_or_increment_product(p, float(self.qty_spin.value()), from_scanner=False)
 
     def refresh_table(self) -> None:
         self.table.setRowCount(len(self.lines))
@@ -891,6 +1267,11 @@ class SaleDialog(QDialog):
             f"پورسانت معرف: {fmt_money(comm_amt)}   |   "
             f"سود خالص واقعی: {fmt_money(net_profit, self.currency)}"
         )
+        self.summary_words_lbl.setText(
+            f"مبلغ قابل پرداخت به حروف: {number_to_persian_words(net_sales)} {self.currency}"
+            if net_sales > 0
+            else "مبلغ قابل پرداخت به حروف: صفر"
+        )
         return {
             "subtotal": subtotal,
             "discount": discount,
@@ -911,14 +1292,10 @@ class SaleDialog(QDialog):
         method = self.method_combo.currentText()
         if method == "نسیه":
             paid = 0.0
-        elif not self.paid_edit.text().strip():
+        elif self.paid_edit.is_empty():
             paid = t["total"]
         else:
-            try:
-                paid = min(t["total"], max(0.0, float(self.paid_edit.text().replace(",", "").strip())))
-            except ValueError:
-                QMessageBox.warning(self, "خطا", "مبلغ دریافتی نامعتبر است.")
-                return
+            paid = min(t["total"], max(0.0, self.paid_edit.value()))
         remaining = max(0.0, t["total"] - paid)
         cust_id = self.cust_combo.currentData()
         if remaining > 0 and cust_id is None:
@@ -1001,9 +1378,10 @@ class ReferrerDialog(QDialog):
         self.ct_c = QComboBox()
         for k in ["percent_sales", "percent_profit", "fixed"]:
             self.ct_c.addItem(COMMISSION_LABELS[k], k)
-        self.cv_s = QDoubleSpinBox()
-        self.cv_s.setMaximum(1_000_000_000)
-        self.cv_s.setValue(5)
+        self.cv_s = MoneyInput(db.settings()["currency"], initial=5, placeholder="5", show_words=False)
+        self.ct_c.currentIndexChanged.connect(
+            lambda: self.cv_s.setShowWords(self.ct_c.currentData() == "fixed")
+        )
 
         form.addRow("نام معرف / تعمیرگاه *:", self.name_e)
         form.addRow("شغل / سمت:", self.role_c)
@@ -1011,12 +1389,16 @@ class ReferrerDialog(QDialog):
         form.addRow("نوع پورسانت:", self.ct_c)
         form.addRow("درصد / مبلغ ثابت:", self.cv_s)
 
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QDialogButtonBox.StandardButton.Ok).setText("ذخیره")
-        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("انصراف")
-        bb.accepted.connect(self.save)
-        bb.rejected.connect(self.reject)
-        form.addRow(bb)
+        btn_row = QHBoxLayout()
+        btn_ok = QPushButton("ذخیره")
+        btn_cancel = QPushButton("انصراف")
+        style_dialog_buttons(btn_ok, btn_cancel)
+        btn_ok.clicked.connect(self.save)
+        btn_cancel.clicked.connect(self.reject)
+        btn_row.addStretch()
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_ok)
+        form.addRow(btn_row)
 
     def save(self) -> None:
         if not self.name_e.text().strip():
@@ -1290,17 +1672,121 @@ class MainWindow(QMainWindow):
         st = self.db.settings()
         cur = st["currency"]
         rows_html = "".join(
-            f"<tr><td>{i+1}</td><td>{it['name']}</td><td>{it['code']}</td><td>{it['quantity']:g} {it['unit']}</td><td>{fmt_money(it['sale_price'])}</td><td>{fmt_money(it['line_total'])}</td></tr>"
+            f"<tr>"
+            f"<td style='text-align:center'>{i+1}</td>"
+            f"<td><b>{it['name']}</b></td>"
+            f"<td style='font-family:monospace;color:#475569'>{it['code']}</td>"
+            f"<td style='text-align:center'>{it['quantity']:g} {it['unit']}</td>"
+            f"<td style='text-align:left'>{fmt_money(it['sale_price'])}</td>"
+            f"<td style='text-align:left;font-weight:bold'>{fmt_money(it['line_total'])}</td>"
+            f"</tr>"
             for i, it in enumerate(items)
         )
-        ref_line = f"<div>معرف: {s['referrer_name']}</div>" if s["show_referrer_on_print"] and s["referrer_name"] else ""
-        html = f"""<!doctype html><html lang='fa' dir='rtl'><head><meta charset='utf-8'><title>فاکتور {s['invoice_number']}</title>
-        <style>body{{font-family:Tahoma,sans-serif;padding:24px;color:#111}}table{{width:100%;border-collapse:collapse;margin:16px 0}}th,td{{border:1px solid #cbd5e1;padding:8px;text-align:right;font-size:13px}}th{{background:#f1f5f9}}</style></head>
-        <body onload='window.print()'><h2>{st['shop_name']}</h2><div>تلفن: {st['phone']} | آدرس: {st['address']}</div><hr>
-        <div>شماره فاکتور: <b>{s['invoice_number']}</b> | تاریخ: {s['sale_date']} | خریدار: {s['customer_name']}</div>{ref_line}
-        <table><tr><th>#</th><th>شرح قطعه</th><th>کد</th><th>تعداد</th><th>فی ({cur})</th><th>جمع ({cur})</th></tr>{rows_html}</table>
-        <h3>جمع قابل پرداخت: {fmt_money(s['total_amount'], cur)}</h3><div>پرداخت‌شده: {fmt_money(s['paid_amount'], cur)} | مانده: {fmt_money(s['remaining_amount'], cur)}</div>
-        <p style='margin-top:24px;font-size:12px;color:#555'>{st['invoice_footer']}</p></body></html>"""
+        ref_html = (
+            f"<div><span class='lbl'>معرف:</span> <b>{s['referrer_name']}</b></div>"
+            if s["show_referrer_on_print"] and s["referrer_name"]
+            else ""
+        )
+        disc_row = (
+            f"<div class='sum-line disc'><span>تخفیف:</span><span>−{fmt_money(s['discount_amount'], cur)}</span></div>"
+            if s["discount_amount"] > 0
+            else ""
+        )
+        rem_row = (
+            f"<div class='sum-line debt'><span>مانده بدهی:</span><span>{fmt_money(s['remaining_amount'], cur)}</span></div>"
+            if s["remaining_amount"] > 0
+            else ""
+        )
+        words_total = number_to_persian_words(s["total_amount"])
+        html = f"""<!doctype html>
+<html lang='fa' dir='rtl'>
+<head>
+<meta charset='utf-8'>
+<title>فاکتور {s['invoice_number']}</title>
+<style>
+  @page {{ size: A4; margin: 14mm; }}
+  body {{ font-family: Tahoma, 'Vazirmatn', sans-serif; margin: 0; padding: 24px; color: #0f172a; background: #fff; }}
+  .sheet {{ max-width: 820px; margin: 0 auto; border: 1.5px solid #cbd5e1; border-radius: 10px; overflow: hidden; }}
+  .hdr {{ background: #0f172a; color: #fff; padding: 18px 24px; display: flex; justify-content: space-between; align-items: center; }}
+  .hdr h1 {{ margin: 0; font-size: 20px; }}
+  .hdr .sub {{ font-size: 12px; color: #cbd5e1; margin-top: 4px; }}
+  .inv-badge {{ background: #1d4ed8; padding: 8px 14px; border-radius: 8px; text-align: left; font-size: 12px; line-height: 1.7; }}
+  .body {{ padding: 20px 24px; }}
+  .meta {{ display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; font-size: 12px; margin-bottom: 16px; }}
+  .meta .lbl {{ color: #64748b; }}
+  table {{ width: 100%; border-collapse: collapse; margin-bottom: 16px; }}
+  th {{ background: #f1f5f9; color: #334155; font-size: 12px; padding: 10px 8px; border: 1px solid #cbd5e1; text-align: right; }}
+  td {{ font-size: 12px; padding: 9px 8px; border: 1px solid #e2e8f0; }}
+  tbody tr:nth-child(even) {{ background: #f8fafc; }}
+  .totals {{ display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; border-top: 1.5px solid #cbd5e1; padding-top: 14px; }}
+  .words-box {{ flex: 1; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 12px 14px; font-size: 12px; line-height: 1.8; }}
+  .words-box b {{ color: #1d4ed8; }}
+  .sum-box {{ width: 280px; font-size: 12px; }}
+  .sum-line {{ display: flex; justify-content: space-between; padding: 5px 0; }}
+  .sum-line.disc {{ color: #b91c1c; }}
+  .sum-line.debt {{ color: #b91c1c; font-weight: bold; }}
+  .sum-line.grand {{ font-size: 14px; font-weight: bold; border-top: 1.5px solid #0f172a; margin-top: 6px; padding-top: 8px; color: #0f172a; }}
+  .signs {{ display: flex; justify-content: space-between; margin-top: 42px; text-align: center; font-size: 12px; color: #475569; }}
+  .signs div {{ width: 38%; border-top: 1px solid #94a3b8; padding-top: 8px; }}
+  .footer {{ margin-top: 18px; padding-top: 10px; border-top: 1px dashed #cbd5e1; font-size: 11px; color: #64748b; text-align: center; }}
+  @media print {{ body {{ padding: 0; }} .sheet {{ border: none; }} }}
+</style>
+</head>
+<body onload='window.print()'>
+  <div class='sheet'>
+    <div class='hdr'>
+      <div>
+        <h1>{st['shop_name']}</h1>
+        <div class='sub'>تلفن: {st['phone'] or '—'} &nbsp;|&nbsp; آدرس: {st['address'] or '—'}</div>
+      </div>
+      <div class='inv-badge'>
+        <div><b>فاکتور فروش</b></div>
+        <div>شماره: {s['invoice_number']}</div>
+        <div>تاریخ: {s['sale_date']}</div>
+      </div>
+    </div>
+    <div class='body'>
+      <div class='meta'>
+        <div><span class='lbl'>خریدار:</span> <b>{s['customer_name']}</b></div>
+        <div><span class='lbl'>تلفن:</span> {s['customer_phone'] or '—'}</div>
+        {ref_html}
+        <div><span class='lbl'>روش پرداخت:</span> <b>{s['payment_method']}</b></div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th style='width:38px;text-align:center'>#</th>
+            <th>شرح قطعه</th>
+            <th style='width:95px'>کد فنی</th>
+            <th style='width:90px;text-align:center'>تعداد</th>
+            <th style='width:120px;text-align:left'>قیمت واحد ({cur})</th>
+            <th style='width:130px;text-align:left'>مبلغ کل ({cur})</th>
+          </tr>
+        </thead>
+        <tbody>{rows_html}</tbody>
+      </table>
+      <div class='totals'>
+        <div class='words-box'>
+          <div>مبلغ قابل پرداخت به حروف:</div>
+          <div><b>{words_total} {cur}</b></div>
+        </div>
+        <div class='sum-box'>
+          <div class='sum-line'><span>جمع کل اقلام:</span><span>{fmt_money(s['subtotal'], cur)}</span></div>
+          {disc_row}
+          <div class='sum-line grand'><span>قابل پرداخت:</span><span>{fmt_money(s['total_amount'], cur)}</span></div>
+          <div class='sum-line' style='color:#059669'><span>پرداخت‌شده:</span><span>{fmt_money(s['paid_amount'], cur)}</span></div>
+          {rem_row}
+        </div>
+      </div>
+      <div class='signs'>
+        <div>امضاء و مهر فروشنده</div>
+        <div>امضاء خریدار</div>
+      </div>
+      <div class='footer'>{st['invoice_footer']}</div>
+    </div>
+  </div>
+</body>
+</html>"""
         tmp = Path(tempfile.gettempdir()) / f"yadaksanj_invoice_{s['invoice_number']}.html"
         tmp.write_text(html, encoding="utf-8")
         webbrowser.open(tmp.as_uri())
@@ -1374,67 +1860,170 @@ class MainWindow(QMainWindow):
     # ---- 3. INVENTORY ----
     def build_inventory(self, page: QWidget) -> None:
         lay = self.clear_layout(page)
-        rows = self.db.conn.execute("SELECT * FROM products ORDER BY name").fetchall()
+        all_rows = self.db.conn.execute("SELECT * FROM products ORDER BY name").fetchall()
+
         bar = QHBoxLayout()
-        bar.addWidget(QLabel(f"کل قطعات انبار: {len(rows)}"))
+        bar.addWidget(QLabel(f"کل قطعات انبار: {len(all_rows)}"))
         bar.addStretch()
         btn_add = QPushButton("+ افزودن قطعه جدید")
         btn_add.setProperty("primary", True)
-        btn_add.clicked.connect(self.add_product_dialog)
+        btn_add.clicked.connect(lambda: self.product_dialog())
         bar.addWidget(btn_add)
         lay.addLayout(bar)
 
-        tbl = QTableWidget(len(rows), 7)
-        tbl.setHorizontalHeaderLabels(["کد فنی", "نام قطعه", "خودرو", "قفسه", "موجودی", "قیمت خرید میانگین", "قیمت فروش"])
+        # Barcode scanner / live search strip
+        scan_row = QHBoxLayout()
+        scan_input = QLineEdit()
+        scan_input.setPlaceholderText("بارکدخوان یا جستجو (بارکد، کد فنی، نام قطعه، خودرو، قفسه) — Enter برای باز کردن سریع")
+        scan_input.setStyleSheet("border: 1.5px solid #3b82f6; background: #eff6ff;")
+        scan_msg = QLabel("")
+        scan_msg.setStyleSheet("font-size: 12px; color: #475569;")
+        scan_row.addWidget(scan_input, 1)
+        scan_row.addWidget(scan_msg)
+        lay.addLayout(scan_row)
+
+        tbl = QTableWidget(0, 8)
+        tbl.setHorizontalHeaderLabels(["کد فنی", "بارکد", "نام قطعه", "خودرو / قفسه", "موجودی", "خرید میانگین", "قیمت فروش", "عملیات"])
         style_table(tbl)
-        for i, p in enumerate(rows):
-            tbl.setItem(i, 0, QTableWidgetItem(p["code"]))
-            tbl.setItem(i, 1, QTableWidgetItem(p["name"]))
-            tbl.setItem(i, 2, QTableWidgetItem(p["car_model"]))
-            tbl.setItem(i, 3, QTableWidgetItem(p["shelf"]))
-            it = QTableWidgetItem(f"{p['stock']:g} {p['unit']}")
-            if p["stock"] <= p["min_stock"]:
-                it.setForeground(QColor("#dc2626"))
-            tbl.setItem(i, 4, it)
-            tbl.setItem(i, 5, QTableWidgetItem(fmt_money(p["avg_buy_price"])))
-            tbl.setItem(i, 6, QTableWidgetItem(fmt_money(p["sale_price"])))
         lay.addWidget(tbl, 1)
 
-    def add_product_dialog(self) -> None:
+        def populate(query: str = "") -> None:
+            q = normalize_barcode(query).lower()
+            filtered = [
+                p for p in all_rows
+                if not q
+                or q in (p["code"] or "").lower()
+                or q in normalize_barcode(p["barcode"] or "").lower()
+                or q in (p["name"] or "").lower()
+                or q in (p["car_model"] or "").lower()
+                or q in (p["shelf"] or "").lower()
+                or q in (p["brand"] or "").lower()
+            ]
+            tbl.setRowCount(len(filtered))
+            for i, p in enumerate(filtered):
+                tbl.setItem(i, 0, QTableWidgetItem(p["code"]))
+                tbl.setItem(i, 1, QTableWidgetItem(p["barcode"] or "—"))
+                tbl.setItem(i, 2, QTableWidgetItem(p["name"]))
+                car_shelf = " | ".join(x for x in [p["car_model"], f"قفسه {p['shelf']}" if p["shelf"] else ""] if x)
+                tbl.setItem(i, 3, QTableWidgetItem(car_shelf or "—"))
+                it = QTableWidgetItem(f"{p['stock']:g} {p['unit']}")
+                if p["stock"] <= p["min_stock"]:
+                    it.setForeground(QColor("#dc2626"))
+                tbl.setItem(i, 4, it)
+                tbl.setItem(i, 5, QTableWidgetItem(fmt_money(p["avg_buy_price"])))
+                tbl.setItem(i, 6, QTableWidgetItem(fmt_money(p["sale_price"])))
+                w = QWidget()
+                wl = QHBoxLayout(w)
+                wl.setContentsMargins(2, 2, 2, 2)
+                be = QPushButton("ویرایش")
+                be.setProperty("secondary", True)
+                be.clicked.connect(lambda _=False, row=dict(p): self.product_dialog(product=row))
+                bd = QPushButton("حذف")
+                bd.setProperty("danger", True)
+                bd.clicked.connect(lambda _=False, pid=p["id"], pname=p["name"]: self.delete_product(pid, pname))
+                wl.addWidget(be)
+                wl.addWidget(bd)
+                tbl.setCellWidget(i, 7, w)
+
+        def on_scan_enter() -> None:
+            raw = scan_input.text().strip()
+            if not raw:
+                return
+            norm = normalize_barcode(raw)
+            found = self.db.find_product_by_barcode(norm)
+            if found:
+                scan_input.clear()
+                scan_msg.setText(f"یافت شد: {found['name']}")
+                self.product_dialog(product=found)
+            else:
+                QApplication.beep()
+                ans = QMessageBox.question(
+                    self,
+                    "بارکد جدید",
+                    f"قطعه‌ای با بارکد «{norm}» در انبار پیدا نشد.\nآیا می‌خواهید قطعه جدید با این بارکد ثبت کنید؟",
+                )
+                scan_input.clear()
+                if ans == QMessageBox.StandardButton.Yes:
+                    self.product_dialog(prefill_barcode=norm)
+
+        scan_input.textChanged.connect(populate)
+        scan_input.returnPressed.connect(on_scan_enter)
+        populate("")
+
+    def delete_product(self, pid: int, name: str) -> None:
+        if QMessageBox.question(self, "حذف قطعه", f"آیا از حذف «{name}» از انبار مطمئن هستید؟") != QMessageBox.StandardButton.Yes:
+            return
+        self.db.conn.execute("DELETE FROM products WHERE id = ?", (pid,))
+        self.db.conn.commit()
+        self.rebuild_page(3)
+
+    def product_dialog(self, product: dict[str, Any] | None = None, prefill_barcode: str = "") -> None:
         dlg = QDialog(self)
-        dlg.setWindowTitle("افزودن قطعه جدید")
-        dlg.setFixedWidth(440)
+        dlg.setWindowTitle("ویرایش قطعه" if product else "افزودن قطعه جدید")
+        dlg.setFixedWidth(460)
         dlg.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         form = QFormLayout(dlg)
-        code = QLineEdit()
-        name = QLineEdit()
+        barcode_e = QLineEdit((product.get("barcode") if product else prefill_barcode) or "")
+        barcode_e.setPlaceholderText("بارکد را اینجا اسکن کنید (اختیاری)")
+        code = QLineEdit((product.get("code") if product else "") or "")
+        name = QLineEdit((product.get("name") if product else "") or "")
         cat = QComboBox(); cat.addItems(PRODUCT_CATEGORIES)
-        car = QLineEdit()
-        shelf = QLineEdit()
-        stock = QDoubleSpinBox(); stock.setMaximum(99999)
-        min_s = QDoubleSpinBox(); min_s.setMaximum(99999); min_s.setValue(3)
-        buy = QDoubleSpinBox(); buy.setMaximum(9_000_000_000)
-        sale = QDoubleSpinBox(); sale.setMaximum(9_000_000_000)
+        if product and product.get("category") in PRODUCT_CATEGORIES:
+            cat.setCurrentText(product["category"])
+        car = QLineEdit((product.get("car_model") if product else "") or "")
+        shelf = QLineEdit((product.get("shelf") if product else "") or "")
+        cur = self.currency()
+        stock = QtyInput(float(product["stock"]) if product else 0, allow_decimal=True)
+        min_s = QtyInput(float(product["min_stock"]) if product else 3, allow_decimal=True)
+        buy = MoneyInput(cur, initial=float(product["avg_buy_price"]) if product else 0)
+        sale = MoneyInput(cur, initial=float(product["sale_price"]) if product else 0)
+
+        # Scanning barcode inside dialog moves focus to next field instead of submitting
+        barcode_e.returnPressed.connect(lambda: name.setFocus() if code.text().strip() else code.setFocus())
+
+        form.addRow("بارکد (اسکن):", barcode_e)
         form.addRow("کد فنی *:", code)
         form.addRow("نام قطعه *:", name)
         form.addRow("دسته‌بندی:", cat)
         form.addRow("خودروی سازگار:", car)
         form.addRow("قفسه:", shelf)
-        form.addRow("موجودی اولیه:", stock)
+        form.addRow("موجودی فعلی:", stock)
         form.addRow("حداقل هشدار:", min_s)
-        form.addRow("قیمت خرید:", buy)
-        form.addRow("قیمت فروش:", sale)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QDialogButtonBox.StandardButton.Ok).setText("ثبت")
-        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("انصراف")
-        bb.accepted.connect(dlg.accept)
-        bb.rejected.connect(dlg.reject)
-        form.addRow(bb)
+        form.addRow(f"قیمت خرید ({cur}):", buy)
+        form.addRow(f"قیمت فروش ({cur}):", sale)
+
+        btn_row = QHBoxLayout()
+        btn_ok = QPushButton("ذخیره تغییرات" if product else "ثبت قطعه")
+        btn_cancel = QPushButton("انصراف")
+        style_dialog_buttons(btn_ok, btn_cancel)
+        btn_ok.clicked.connect(dlg.accept)
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_row.addStretch()
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_ok)
+        form.addRow(btn_row)
+
+        if prefill_barcode and not product:
+            code.setText(prefill_barcode)
+            name.setFocus()
+
         if dlg.exec() == QDialog.DialogCode.Accepted and name.text().strip():
-            self.db.conn.execute(
-                "INSERT INTO products (code, name, category, car_model, shelf, stock, min_stock, avg_buy_price, sale_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (code.text().strip() or "SKU", name.text().strip(), cat.currentText(), car.text().strip(), shelf.text().strip(), stock.value(), min_s.value(), buy.value(), sale.value()),
-            )
+            clean_bc = normalize_barcode(barcode_e.text())
+            clean_code = code.text().strip() or clean_bc or "SKU"
+            if product:
+                self.db.conn.execute(
+                    """UPDATE products SET code=?, barcode=?, name=?, category=?, car_model=?, shelf=?,
+                       stock=?, min_stock=?, avg_buy_price=?, sale_price=? WHERE id=?""",
+                    (clean_code, clean_bc, name.text().strip(), cat.currentText(), car.text().strip(),
+                     shelf.text().strip(), stock.value(), min_s.value(), buy.value(), sale.value(), product["id"]),
+                )
+            else:
+                self.db.conn.execute(
+                    """INSERT INTO products (code, barcode, name, category, car_model, shelf, stock, min_stock, avg_buy_price, sale_price)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (clean_code, clean_bc, name.text().strip(), cat.currentText(), car.text().strip(),
+                     shelf.text().strip(), stock.value(), min_s.value(), buy.value(), sale.value()),
+                )
             self.db.conn.commit()
             self.rebuild_page(3)
 
@@ -1476,20 +2065,25 @@ class MainWindow(QMainWindow):
         p_c = QComboBox()
         for p in prods:
             p_c.addItem(f"{p['code']} — {p['name']}", dict(p))
-        qty = QDoubleSpinBox(); qty.setMinimum(1); qty.setMaximum(99999); qty.setValue(10)
-        price = QDoubleSpinBox(); price.setMaximum(9_000_000_000); price.setValue(prods[0]["avg_buy_price"])
-        ship = QDoubleSpinBox(); ship.setMaximum(9_000_000_000)
+        cur = self.currency()
+        qty = QtyInput(10, allow_decimal=True)
+        price = MoneyInput(cur, initial=prods[0]["avg_buy_price"])
+        ship = MoneyInput(cur, initial=0)
         form.addRow("تأمین‌کننده:", sup_e)
         form.addRow("قطعه:", p_c)
         form.addRow("تعداد خرید:", qty)
-        form.addRow("قیمت خرید واحد:", price)
-        form.addRow("هزینه باربری:", ship)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QDialogButtonBox.StandardButton.Ok).setText("ثبت خرید")
-        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("انصراف")
-        bb.accepted.connect(dlg.accept)
-        bb.rejected.connect(dlg.reject)
-        form.addRow(bb)
+        form.addRow(f"قیمت خرید واحد ({cur}):", price)
+        form.addRow(f"هزینه باربری ({cur}):", ship)
+        btn_row = QHBoxLayout()
+        btn_ok = QPushButton("ثبت خرید")
+        btn_cancel = QPushButton("انصراف")
+        style_dialog_buttons(btn_ok, btn_cancel)
+        btn_ok.clicked.connect(dlg.accept)
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_row.addStretch()
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_ok)
+        form.addRow(btn_row)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             p = p_c.currentData()
             sub = qty.value() * price.value()
@@ -1538,18 +2132,23 @@ class MainWindow(QMainWindow):
         form = QFormLayout(dlg)
         title = QLineEdit()
         cat = QComboBox(); cat.addItems(EXPENSE_CATEGORIES)
-        amt = QDoubleSpinBox(); amt.setMaximum(9_000_000_000)
+        cur = self.currency()
+        amt = MoneyInput(cur, initial=0)
         meth = QComboBox(); meth.addItems(SIMPLE_METHODS)
         form.addRow("شرح هزینه *:", title)
         form.addRow("دسته‌بندی:", cat)
-        form.addRow("مبلغ:", amt)
+        form.addRow(f"مبلغ ({cur}):", amt)
         form.addRow("روش پرداخت:", meth)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QDialogButtonBox.StandardButton.Ok).setText("ثبت")
-        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("انصراف")
-        bb.accepted.connect(dlg.accept)
-        bb.rejected.connect(dlg.reject)
-        form.addRow(bb)
+        btn_row = QHBoxLayout()
+        btn_ok = QPushButton("ثبت")
+        btn_cancel = QPushButton("انصراف")
+        style_dialog_buttons(btn_ok, btn_cancel)
+        btn_ok.clicked.connect(dlg.accept)
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_row.addStretch()
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_ok)
+        form.addRow(btn_row)
         if dlg.exec() == QDialog.DialogCode.Accepted and title.text().strip() and amt.value() > 0:
             self.db.conn.execute(
                 "INSERT INTO expenses (title, category, amount, expense_date, payment_method, is_commission_payout) VALUES (?, ?, ?, ?, ?, 0)",
@@ -1594,12 +2193,16 @@ class MainWindow(QMainWindow):
         form.addRow("نام مشتری *:", name)
         form.addRow("تلفن:", phone)
         form.addRow("خودرو:", car)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QDialogButtonBox.StandardButton.Ok).setText("ثبت")
-        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("انصراف")
-        bb.accepted.connect(dlg.accept)
-        bb.rejected.connect(dlg.reject)
-        form.addRow(bb)
+        btn_row = QHBoxLayout()
+        btn_ok = QPushButton("ثبت")
+        btn_cancel = QPushButton("انصراف")
+        style_dialog_buttons(btn_ok, btn_cancel)
+        btn_ok.clicked.connect(dlg.accept)
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_row.addStretch()
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_ok)
+        form.addRow(btn_row)
         if dlg.exec() == QDialog.DialogCode.Accepted and name.text().strip():
             self.db.conn.execute(
                 "INSERT INTO customers (name, phone, car_info) VALUES (?, ?, ?)",
@@ -1643,20 +2246,25 @@ class MainWindow(QMainWindow):
         num = QLineEdit()
         bank = QLineEdit("بانک ملت")
         party = QLineEdit()
-        amt = QDoubleSpinBox(); amt.setMaximum(9_000_000_000)
+        cur = self.currency()
+        amt = MoneyInput(cur, initial=0)
         due = QDateEdit(QDate.currentDate()); due.setCalendarPopup(True); due.setDisplayFormat("yyyy-MM-dd")
         form.addRow("نوع چک:", ctype)
         form.addRow("شماره چک *:", num)
         form.addRow("بانک:", bank)
         form.addRow("طرف حساب *:", party)
-        form.addRow("مبلغ:", amt)
+        form.addRow(f"مبلغ ({cur}):", amt)
         form.addRow("سررسید:", due)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QDialogButtonBox.StandardButton.Ok).setText("ثبت")
-        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("انصراف")
-        bb.accepted.connect(dlg.accept)
-        bb.rejected.connect(dlg.reject)
-        form.addRow(bb)
+        btn_row = QHBoxLayout()
+        btn_ok = QPushButton("ثبت")
+        btn_cancel = QPushButton("انصراف")
+        style_dialog_buttons(btn_ok, btn_cancel)
+        btn_ok.clicked.connect(dlg.accept)
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_row.addStretch()
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_ok)
+        form.addRow(btn_row)
         if dlg.exec() == QDialog.DialogCode.Accepted and num.text().strip() and party.text().strip():
             self.db.conn.execute(
                 "INSERT INTO cheques (cheque_type, cheque_number, bank_name, party_name, amount, due_date) VALUES (?, ?, ?, ?, ?, ?)",
@@ -1767,7 +2375,43 @@ class MainWindow(QMainWindow):
         btn_bak.setProperty("secondary", True)
         btn_bak.clicked.connect(self.backup_db)
         lay.addWidget(btn_bak, alignment=Qt.AlignmentFlag.AlignRight)
+
+        # Clear base / demo data card
+        c3 = QFrame()
+        c3.setStyleSheet("QFrame { background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; }")
+        f3 = QHBoxLayout(c3)
+        f3.setContentsMargins(20, 14, 20, 14)
+        warn_lbl = QLabel(
+            "<b>پاک‌سازی اطلاعات پایه و نمونه‌ها (شروع از صفر)</b><br>"
+            "<span style='color:#7f1d1d;font-size:12px;'>"
+            "تمام کالاها، فاکتورهای فروش و خرید، هزینه‌ها، مشتریان، معرف‌ها و چک‌ها پاک می‌شوند. "
+            "نام کاربری، رمز عبور و مشخصات فروشگاه حفظ خواهند شد."
+            "</span>"
+        )
+        warn_lbl.setStyleSheet("border: none; background: transparent;")
+        warn_lbl.setWordWrap(True)
+        btn_clear = QPushButton("پاک کردن اطلاعات پایه")
+        btn_clear.setProperty("danger", True)
+        btn_clear.clicked.connect(self.confirm_clear_data)
+        f3.addWidget(warn_lbl, 1)
+        f3.addWidget(btn_clear)
+        lay.addWidget(c3)
         lay.addStretch()
+
+    def confirm_clear_data(self) -> None:
+        ans = QMessageBox.question(
+            self,
+            "تأیید پاک‌سازی اطلاعات پایه",
+            "آیا مطمئن هستید که می‌خواهید تمام اطلاعات پایه و نمونه‌ها (کالاها، فاکتورها، خریدها، هزینه‌ها، مشتریان، معرف‌ها و چک‌ها) را پاک کنید؟\n\n"
+            "این عمل قابل بازگشت نیست. پیشنهاد می‌شود قبل از پاک کردن یک نسخه پشتیبان بگیرید.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self.db.clear_all_data()
+        QMessageBox.information(self, "انجام شد", "تمام اطلاعات پایه و نمونه‌ها پاک شد. اکنون می‌توانید اطلاعات واقعی فروشگاه خود را ثبت کنید.")
+        self.go_page(0)
 
     def backup_db(self) -> None:
         dest, _ = QFileDialog.getSaveFileName(self, "ذخیره نسخه پشتیبان", f"yadaksanj-backup-{date.today().isoformat()}.db", "SQLite DB (*.db)")

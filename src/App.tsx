@@ -21,6 +21,7 @@ import {
   type LocalSession,
 } from './services/localAuth';
 import {
+  clearAllShopData,
   createCheque,
   createCustomer,
   createExpense,
@@ -493,6 +494,12 @@ export default function App() {
               ) => runAction(() => updateShopSettings(LOCAL_UID, input), 'تنظیمات فروشگاه ذخیره شد.')}
               onRestoreBackup={(incoming: Partial<ShopSnapshot>) =>
                 runAction(() => restoreBackupData(LOCAL_UID, incoming), 'اطلاعات از فایل پشتیبان بازیابی شد.')
+              }
+              onClearData={() =>
+                runAction(
+                  () => clearAllShopData(LOCAL_UID),
+                  'تمام اطلاعات پایه و نمونه‌ها پاک شد. می‌توانید اطلاعات واقعی فروشگاه را ثبت کنید.',
+                )
               }
               onUsernameChanged={(newUsername) => setSession({ ...session, username: newUsername })}
               onSignOut={() => {

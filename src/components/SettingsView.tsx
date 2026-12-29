@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, Upload, LogOut, Save, Keyboard, Lock, Monitor } from 'lucide-react';
+import { Download, Upload, LogOut, Save, Keyboard, Lock, Monitor, Trash2 } from 'lucide-react';
 import type { CurrencyUnit, ShopSettings } from '../types';
 import type { ShopSnapshot } from '../services/db';
 import { changeLocalCredentials } from '../services/localAuth';
 import { parseSafeNum, todayISO } from '../utils/format';
 import { PWAInstallButton } from './PWAInstallButton';
-import { btnPrimary, btnSecondary, inputCls, labelCls } from './ui/CommonUI';
+import { btnPrimary, btnSecondary, ConfirmDialog, inputCls, labelCls } from './ui/CommonUI';
 
 interface SettingsViewProps {
   settings: ShopSettings | null;
@@ -18,6 +18,7 @@ interface SettingsViewProps {
     >,
   ) => Promise<void>;
   onRestoreBackup: (incoming: Partial<ShopSnapshot>) => Promise<void>;
+  onClearData: () => Promise<void>;
   onUsernameChanged: (newUsername: string) => void;
   onSignOut: () => void;
   onNotify: (type: 'success' | 'error' | 'info', message: string) => void;
@@ -29,6 +30,7 @@ export function SettingsView({
   snapshot,
   onSave,
   onRestoreBackup,
+  onClearData,
   onUsernameChanged,
   onSignOut,
   onNotify,
@@ -49,6 +51,8 @@ export function SettingsView({
   const [confirmPass, setConfirmPass] = useState('');
   const [authSaving, setAuthSaving] = useState(false);
   const [authMsg, setAuthMsg] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -315,6 +319,43 @@ export function SettingsView({
           </button>
         </div>
       </div>
+
+      {/* Clear Base / Demo Data */}
+      <div className="bg-red-50/70 border border-red-200 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="max-w-lg">
+          <div className="text-sm font-bold text-red-900">پاک‌سازی اطلاعات پایه و نمونه‌ها (شروع از صفر)</div>
+          <p className="text-xs text-red-800 mt-1 leading-5">
+            تمام کالاها، فاکتورهای فروش و خرید، هزینه‌ها، مشتریان، معرف‌ها و چک‌ها پاک می‌شوند.
+            نام کاربری، رمز عبور و مشخصات فروشگاه حفظ خواهند شد. پیشنهاد می‌شود قبل از پاک‌سازی نسخه پشتیبان بگیرید.
+          </p>
+        </div>
+        <button
+          onClick={() => setClearConfirmOpen(true)}
+          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors cursor-pointer"
+        >
+          <Trash2 className="w-4 h-4" />
+          پاک کردن اطلاعات پایه
+        </button>
+      </div>
+
+      <ConfirmDialog
+        open={clearConfirmOpen}
+        onClose={() => setClearConfirmOpen(false)}
+        onConfirm={async () => {
+          setClearing(true);
+          try {
+            await onClearData();
+            setClearConfirmOpen(false);
+          } finally {
+            setClearing(false);
+          }
+        }}
+        title="تأیید پاک‌سازی تمام اطلاعات پایه"
+        description="آیا مطمئن هستید که می‌خواهید تمام کالاها، فاکتورها، خریدها، هزینه‌ها، مشتریان، معرف‌ها و چک‌ها را پاک کنید؟ این عمل قابل بازگشت نیست."
+        confirmLabel="بله، همه را پاک کن"
+        danger
+        loading={clearing}
+      />
     </div>
   );
 }

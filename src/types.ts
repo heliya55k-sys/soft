@@ -53,6 +53,7 @@ export interface Product {
   id: string;
   ownerId: string;
   code: string;
+  barcode?: string;
   name: string;
   category: string;
   brand?: string;

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Search, UserPlus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, Trash2, Search, UserPlus, ScanBarcode } from 'lucide-react';
 import type {
   CommissionType,
   Customer,
@@ -12,15 +12,18 @@ import type {
 import { PAYMENT_METHODS, REFERRER_ROLES } from '../types';
 import {
   calculateCommission,
+  formatInputNumber,
   formatMoney,
   formatNumber,
   formatPercent,
   nextInvoiceNumber,
+  numberToPersianWords,
   parseSafeNum,
   todayISO,
+  toEnglishDigits,
 } from '../utils/format';
 import type { CreateSaleInput } from '../services/db';
-import { btnPrimary, btnSecondary, inputCls, labelCls, Modal } from './ui/CommonUI';
+import { btnPrimary, btnSecondary, inputCls, labelCls, Modal, MoneyInput } from './ui/CommonUI';
 
 interface SaleFormModalProps {
   open: boolean;
@@ -70,6 +73,9 @@ export function SaleFormModal({
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [date, setDate] = useState(todayISO());
   const [productQuery, setProductQuery] = useState('');
+  const [barcodeInput, setBarcodeInput] = useState('');
+  const [scanFeedback, setScanFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+  const barcodeRef = useRef<HTMLInputElement>(null);
   const [lines, setLines] = useState<DraftLine[]>([]);
 
   // Customer
@@ -108,6 +114,8 @@ export function SaleFormModal({
       setInvoiceNumber(nextInvoiceNumber('F', existingSalesCount));
       setDate(todayISO());
       setProductQuery('');
+      setBarcodeInput('');
+      setScanFeedback(null);
       setLines([]);
       setCustomerId('');
       setCustomerName('مشتری حضوری');
@@ -125,16 +133,18 @@ export function SaleFormModal({
       setError('');
       setShowAddReferrer(false);
       setShowAddCustomer(false);
+      setTimeout(() => barcodeRef.current?.focus(), 60);
     }
   }, [open, existingSalesCount, defaultTaxPercent]);
 
   const matchingProducts = useMemo(() => {
-    const q = productQuery.trim().toLowerCase();
+    const q = toEnglishDigits(productQuery).trim().toLowerCase();
     const list = q
       ? products.filter(
           (p) =>
             p.name.toLowerCase().includes(q) ||
             p.code.toLowerCase().includes(q) ||
+            toEnglishDigits(p.barcode || '').toLowerCase().includes(q) ||
             (p.carModel || '').toLowerCase().includes(q) ||
             (p.brand || '').toLowerCase().includes(q),
         )
@@ -177,7 +187,21 @@ export function SaleFormModal({
     }
   };
 
-  const addProduct = (product: Product) => {
+  const addProduct = (product: Product, fromScanner = false) => {
+    const existing = lines.find((l) => l.productId === product.id);
+    const currentQty = existing ? existing.quantity : 0;
+    if (currentQty + 1 > product.stock) {
+      if (fromScanner) {
+        setScanFeedback({
+          type: 'warn',
+          text: `موجودی «${product.name}» کافی نیست (موجودی: ${formatNumber(product.stock)} ${product.unit}).`,
+        });
+      } else {
+        setError(`موجودی «${product.name}» کافی نیست (موجودی فعلی: ${formatNumber(product.stock)} ${product.unit}).`);
+      }
+      return;
+    }
+    const nextQty = currentQty + 1;
     setLines((prev) => {
       const idx = prev.findIndex((l) => l.productId === product.id);
       if (idx >= 0) {
@@ -200,8 +224,30 @@ export function SaleFormModal({
         },
       ];
     });
+    if (fromScanner) {
+      setScanFeedback({
+        type: 'ok',
+        text: `افزوده شد: ${product.name} (تعداد در فاکتور: ${formatNumber(nextQty)} ${product.unit})`,
+      });
+    }
     setProductQuery('');
     setError('');
+  };
+
+  const handleBarcodeScan = () => {
+    const code = toEnglishDigits(barcodeInput).trim().toLowerCase();
+    if (!code) return;
+    setBarcodeInput('');
+    const found =
+      products.find((p) => toEnglishDigits(p.barcode || '').trim().toLowerCase() === code && (p.barcode || '').trim() !== '') ||
+      products.find((p) => p.code.trim().toLowerCase() === code);
+    if (!found) {
+      setScanFeedback({ type: 'err', text: `قطعه با بارکد / کد «${code}» در انبار پیدا نشد.` });
+      barcodeRef.current?.focus();
+      return;
+    }
+    addProduct(found, true);
+    barcodeRef.current?.focus();
   };
 
   const updateLine = (index: number, patch: Partial<DraftLine>) => {
@@ -584,18 +630,59 @@ export function SaleFormModal({
           </div>
         )}
 
-        {/* Product Search Picker */}
-        <div className="border-t border-slate-200 pt-4">
-          <label className={labelCls}>جستجو و افزودن قطعه (نام قطعه، کد فنی، برند یا مدل خودرو)</label>
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={productQuery}
-              onChange={(e) => setProductQuery(e.target.value)}
-              placeholder="مثلاً لنت پژو ۴۰۵ یا BP-405..."
-              className={`${inputCls} pr-9`}
-            />
+        {/* Barcode Scanner & Product Search Picker */}
+        <div className="border-t border-slate-200 pt-4 space-y-3">
+          <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 shrink-0">
+                <ScanBarcode className="w-4 h-4 text-blue-700" />
+                اسکن با بارکدخوان:
+              </div>
+              <input
+                ref={barcodeRef}
+                type="text"
+                value={barcodeInput}
+                onChange={(e) => setBarcodeInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleBarcodeScan();
+                  }
+                }}
+                placeholder="بارکد را اسکن کنید یا کد فنی را وارد کرده و Enter بزنید..."
+                className="flex-1 min-w-[220px] px-3 py-1.5 text-xs font-mono bg-white border border-blue-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              />
+              <button type="button" onClick={handleBarcodeScan} className={`${btnSecondary} py-1.5 px-3 text-xs`}>
+                افزودن با بارکد
+              </button>
+            </div>
+            {scanFeedback && (
+              <div
+                className={`text-xs font-medium ${
+                  scanFeedback.type === 'ok'
+                    ? 'text-emerald-700'
+                    : scanFeedback.type === 'warn'
+                      ? 'text-amber-700'
+                      : 'text-red-700'
+                }`}
+              >
+                {scanFeedback.text}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className={labelCls}>جستجوی دستی قطعه (نام قطعه، بارکد، کد فنی، برند یا مدل خودرو)</label>
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={productQuery}
+                onChange={(e) => setProductQuery(e.target.value)}
+                placeholder="مثلاً لنت پژو ۴۰۵ یا BP-405 یا بارکد..."
+                className={`${inputCls} pr-9`}
+              />
+            </div>
           </div>
           {products.length === 0 ? (
             <div className="text-xs text-amber-700 mt-2">
@@ -684,16 +771,19 @@ export function SaleFormModal({
                       <td className="py-2 px-2">
                         <input
                           type="text"
-                          value={line.salePrice}
-                          onChange={(e) => updateLine(idx, { salePrice: Math.max(0, parseSafeNum(e.target.value)) })}
-                          className="w-full px-2 py-1.5 text-xs text-left tabular-nums border border-slate-300 rounded-md"
+                          dir="ltr"
+                          value={formatInputNumber(line.salePrice)}
+                          onChange={(e) => updateLine(idx, { salePrice: Math.max(0, Math.round(parseSafeNum(e.target.value))) })}
+                          className="w-full px-2 py-1.5 text-xs text-left tabular-nums font-semibold border border-slate-300 rounded-md"
                         />
                       </td>
                       <td className="py-2 px-2">
                         <input
                           type="text"
-                          value={line.discount}
-                          onChange={(e) => updateLine(idx, { discount: Math.max(0, parseSafeNum(e.target.value)) })}
+                          dir="ltr"
+                          value={formatInputNumber(line.discount)}
+                          placeholder="0"
+                          onChange={(e) => updateLine(idx, { discount: Math.max(0, Math.round(parseSafeNum(e.target.value))) })}
                           className="w-full px-2 py-1.5 text-xs text-left tabular-nums border border-slate-300 rounded-md"
                         />
                       </td>
@@ -727,11 +817,10 @@ export function SaleFormModal({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className={labelCls}>تخفیف کل فاکتور ({currency})</label>
-                <input
-                  type="text"
+                <MoneyInput
                   value={invoiceDiscount}
-                  onChange={(e) => setInvoiceDiscount(e.target.value)}
-                  className={`${inputCls} tabular-nums`}
+                  currency={currency}
+                  onChange={(n) => setInvoiceDiscount(String(n))}
                 />
               </div>
               <div>
@@ -772,13 +861,12 @@ export function SaleFormModal({
               </div>
               <div>
                 <label className={labelCls}>مبلغ دریافتی الان ({currency})</label>
-                <input
-                  type="text"
+                <MoneyInput
                   disabled={paymentMethod === 'نسیه'}
-                  value={paymentMethod === 'نسیه' ? '0' : paidInput}
-                  onChange={(e) => setPaidInput(e.target.value)}
-                  placeholder={String(totals.totalAmount)}
-                  className={`${inputCls} tabular-nums disabled:bg-slate-100`}
+                  value={paymentMethod === 'نسیه' ? 0 : paidInput}
+                  currency={currency}
+                  placeholder={formatInputNumber(totals.totalAmount) || '0'}
+                  onChange={(n) => setPaidInput(n > 0 ? String(n) : '')}
                 />
               </div>
             </div>
@@ -803,6 +891,11 @@ export function SaleFormModal({
                 <span>جمع قابل پرداخت:</span>
                 <span>{formatMoney(totals.totalAmount, currency)}</span>
               </div>
+              {totals.totalAmount > 0 && (
+                <div className="text-[11px] font-medium text-blue-700 leading-5">
+                  به حروف: {numberToPersianWords(totals.totalAmount)} {currency}
+                </div>
+              )}
               <div className="flex justify-between text-xs pt-1">
                 <span className="text-slate-600">مانده (بدهی مشتری):</span>
                 <span className={remaining > 0 ? 'font-bold text-amber-700' : 'text-emerald-700'}>

@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { X, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import { formatInputNumber, numberToPersianWords, parseSafeNum } from '../../utils/format';
 
 export interface ModalProps {
   open: boolean;
@@ -202,3 +203,43 @@ export const btnPrimary =
 
 export const btnSecondary =
   'inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60';
+
+export function MoneyInput({
+  value,
+  onChange,
+  currency = 'تومان',
+  placeholder = '0',
+  disabled = false,
+  showWords = true,
+  className = '',
+}: {
+  value: number | string;
+  onChange: (num: number) => void;
+  currency?: string;
+  placeholder?: string;
+  disabled?: boolean;
+  showWords?: boolean;
+  className?: string;
+}) {
+  const numeric = Math.max(0, Math.round(parseSafeNum(value)));
+  const display = value === '' ? '' : formatInputNumber(numeric);
+  return (
+    <div className="space-y-1">
+      <input
+        type="text"
+        dir="ltr"
+        inputMode="numeric"
+        disabled={disabled}
+        value={display}
+        onChange={(e) => onChange(Math.max(0, Math.round(parseSafeNum(e.target.value))))}
+        placeholder={placeholder}
+        className={`${inputCls} tabular-nums text-left font-semibold disabled:bg-slate-100 ${className}`}
+      />
+      {showWords && numeric > 0 && !disabled && (
+        <div className="text-[11px] font-medium text-blue-700 leading-4">
+          {numberToPersianWords(numeric)} {currency}
+        </div>
+      )}
+    </div>
+  );
+}

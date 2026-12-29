@@ -18,7 +18,7 @@ import type {
   SimplePaymentMethod,
   Supplier,
 } from '../types';
-import { clampStr, makeSafeId, offsetDaysISO, todayISO } from '../utils/format';
+import { clampStr, makeSafeId, offsetDaysISO, todayISO, toEnglishDigits } from '../utils/format';
 
 const DATA_KEY = 'yadaksanj_data_v1';
 
@@ -176,9 +176,27 @@ export async function restoreBackupData(uid: string, incoming: Partial<ShopSnaps
   writeStore(restored);
 }
 
+export async function clearAllShopData(uid: string): Promise<void> {
+  const store = readStore(uid);
+  const currentSettings = store.settings ?? emptyStore(uid).settings!;
+  writeStore({
+    settings: { ...currentSettings, ownerId: uid, seeded: false },
+    products: [],
+    customers: [],
+    suppliers: [],
+    referrers: [],
+    sales: [],
+    purchases: [],
+    expenses: [],
+    cheques: [],
+    payments: [],
+  });
+}
+
 // ---- Products ----
 export interface ProductInput {
   code: string;
+  barcode?: string;
   name: string;
   category: string;
   brand?: string;
@@ -195,10 +213,12 @@ export interface ProductInput {
 export async function createProduct(uid: string, input: ProductInput): Promise<string> {
   const store = readStore(uid);
   const id = makeSafeId('prd');
+  const cleanBarcode = clampStr(toEnglishDigits(input.barcode || ''), 64);
   store.products.push({
     id,
     ownerId: uid,
-    code: clampStr(input.code, 50) || id.slice(-6).toUpperCase(),
+    code: clampStr(input.code, 50) || cleanBarcode || id.slice(-6).toUpperCase(),
+    barcode: cleanBarcode,
     name: clampStr(input.name, 150),
     category: clampStr(input.category, 60),
     brand: clampStr(input.brand, 80),
@@ -217,11 +237,13 @@ export async function createProduct(uid: string, input: ProductInput): Promise<s
 
 export async function updateProduct(uid: string, id: string, input: ProductInput): Promise<void> {
   const store = readStore(uid);
+  const cleanBarcode = clampStr(toEnglishDigits(input.barcode || ''), 64);
   store.products = store.products.map((p) =>
     p.id === id
       ? {
           ...p,
           code: clampStr(input.code, 50),
+          barcode: cleanBarcode,
           name: clampStr(input.name, 150),
           category: clampStr(input.category, 60),
           brand: clampStr(input.brand, 80),
@@ -970,14 +992,14 @@ export async function seedDemoData(uid: string): Promise<void> {
   const store = readStore(uid);
 
   const demoProducts: Product[] = [
-    { id: 'demo_p1', ownerId: uid, code: 'BP-405', name: 'لنت ترمز جلو پژو ۴۰۵ / پارس / سمند', category: 'لنت و سیستم ترمز', brand: 'تکستار', carModel: 'پژو ۴۰۵، پارس، سمند', shelf: 'A-01', unit: 'دست', stock: 18, minStock: 5, avgBuyPrice: 620000, salePrice: 850000, notes: '' },
-    { id: 'demo_p2', ownerId: uid, code: 'TB-206', name: 'کیت تسمه تایم پژو ۲۰۶ تیپ ۵ / دنا', category: 'تسمه و هرزگرد', brand: 'پاورگریپ', carModel: 'پژو ۲۰۶، ۲۰۷، رانا، دنا', shelf: 'B-04', unit: 'ست', stock: 7, minStock: 4, avgBuyPrice: 1450000, salePrice: 1920000, notes: '' },
-    { id: 'demo_p3', ownerId: uid, code: 'OF-101', name: 'فیلتر روغن سرکان پایه کوتاه', category: 'فیلتر و مصرفی', brand: 'سرکان', carModel: 'پراید، تیبا، کوییک، ساینا', shelf: 'C-02', unit: 'عدد', stock: 42, minStock: 10, avgBuyPrice: 95000, salePrice: 145000, notes: '' },
-    { id: 'demo_p4', ownerId: uid, code: 'SP-NGK', name: 'شمع خودرو سوزنی ایریدیوم', category: 'برقی و سنسورها', brand: 'NGK', carModel: 'پژو ۲۰۶، دنا پلاس، ال۹۰', shelf: 'D-01', unit: 'دست', stock: 9, minStock: 4, avgBuyPrice: 1180000, salePrice: 1550000, notes: '' },
-    { id: 'demo_p5', ownerId: uid, code: 'CL-206', name: 'کیت کامل دیسک و صفحه کلاچ ۲۰۶', category: 'گیربکس و کلاچ', brand: 'والئو', carModel: 'پژو ۲۰۶ تیپ ۲ و ۵', shelf: 'E-03', unit: 'ست', stock: 3, minStock: 4, avgBuyPrice: 3800000, salePrice: 4650000, notes: '' },
-    { id: 'demo_p6', ownerId: uid, code: 'OL-10W40', name: 'روغن موتور بهران سوپر پیشتاز ۴ لیتری', category: 'روغن و روانکار', brand: 'بهران', carModel: 'عمومی بنزینی', shelf: 'F-01', unit: 'عدد', stock: 24, minStock: 8, avgBuyPrice: 540000, salePrice: 690000, notes: '' },
-    { id: 'demo_p7', ownerId: uid, code: 'SH-TIBA', name: 'کمک فنر جلو تیبا / کوییک / ساینا', category: 'جلوبندی و تعلیق', brand: 'عظام', carModel: 'تیبا، کوییک، ساینا', shelf: 'A-09', unit: 'عدد', stock: 2, minStock: 4, avgBuyPrice: 1120000, salePrice: 1490000, notes: '' },
-    { id: 'demo_p8', ownerId: uid, code: 'BP-PRD', name: 'لنت ترمز جلو پراید', category: 'لنت و سیستم ترمز', brand: 'امکو', carModel: 'پراید ۱۱۱، ۱۳۱، ۱۳۲', shelf: 'A-02', unit: 'دست', stock: 25, minStock: 6, avgBuyPrice: 340000, salePrice: 490000, notes: '' },
+    { id: 'demo_p1', ownerId: uid, code: 'BP-405', barcode: '6260000100011', name: 'لنت ترمز جلو پژو ۴۰۵ / پارس / سمند', category: 'لنت و سیستم ترمز', brand: 'تکستار', carModel: 'پژو ۴۰۵، پارس، سمند', shelf: 'A-01', unit: 'دست', stock: 18, minStock: 5, avgBuyPrice: 620000, salePrice: 850000, notes: '' },
+    { id: 'demo_p2', ownerId: uid, code: 'TB-206', barcode: '6260000100028', name: 'کیت تسمه تایم پژو ۲۰۶ تیپ ۵ / دنا', category: 'تسمه و هرزگرد', brand: 'پاورگریپ', carModel: 'پژو ۲۰۶، ۲۰۷، رانا، دنا', shelf: 'B-04', unit: 'ست', stock: 7, minStock: 4, avgBuyPrice: 1450000, salePrice: 1920000, notes: '' },
+    { id: 'demo_p3', ownerId: uid, code: 'OF-101', barcode: '6260000100035', name: 'فیلتر روغن سرکان پایه کوتاه', category: 'فیلتر و مصرفی', brand: 'سرکان', carModel: 'پراید، تیبا، کوییک، ساینا', shelf: 'C-02', unit: 'عدد', stock: 42, minStock: 10, avgBuyPrice: 95000, salePrice: 145000, notes: '' },
+    { id: 'demo_p4', ownerId: uid, code: 'SP-NGK', barcode: '6260000100042', name: 'شمع خودرو سوزنی ایریدیوم', category: 'برقی و سنسورها', brand: 'NGK', carModel: 'پژو ۲۰۶، دنا پلاس، ال۹۰', shelf: 'D-01', unit: 'دست', stock: 9, minStock: 4, avgBuyPrice: 1180000, salePrice: 1550000, notes: '' },
+    { id: 'demo_p5', ownerId: uid, code: 'CL-206', barcode: '6260000100059', name: 'کیت کامل دیسک و صفحه کلاچ ۲۰۶', category: 'گیربکس و کلاچ', brand: 'والئو', carModel: 'پژو ۲۰۶ تیپ ۲ و ۵', shelf: 'E-03', unit: 'ست', stock: 3, minStock: 4, avgBuyPrice: 3800000, salePrice: 4650000, notes: '' },
+    { id: 'demo_p6', ownerId: uid, code: 'OL-10W40', barcode: '6260000100066', name: 'روغن موتور بهران سوپر پیشتاز ۴ لیتری', category: 'روغن و روانکار', brand: 'بهران', carModel: 'عمومی بنزینی', shelf: 'F-01', unit: 'عدد', stock: 24, minStock: 8, avgBuyPrice: 540000, salePrice: 690000, notes: '' },
+    { id: 'demo_p7', ownerId: uid, code: 'SH-TIBA', barcode: '6260000100073', name: 'کمک فنر جلو تیبا / کوییک / ساینا', category: 'جلوبندی و تعلیق', brand: 'عظام', carModel: 'تیبا، کوییک، ساینا', shelf: 'A-09', unit: 'عدد', stock: 2, minStock: 4, avgBuyPrice: 1120000, salePrice: 1490000, notes: '' },
+    { id: 'demo_p8', ownerId: uid, code: 'BP-PRD', barcode: '6260000100080', name: 'لنت ترمز جلو پراید', category: 'لنت و سیستم ترمز', brand: 'امکو', carModel: 'پراید ۱۱۱، ۱۳۱، ۱۳۲', shelf: 'A-02', unit: 'دست', stock: 25, minStock: 6, avgBuyPrice: 340000, salePrice: 490000, notes: '' },
   ];
 
   const demoCustomers: Customer[] = [

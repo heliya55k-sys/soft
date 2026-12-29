@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Printer, FileText, Receipt } from 'lucide-react';
 import type { Sale, ShopSettings } from '../types';
-import { formatMoney, formatNumber, toJalali } from '../utils/format';
+import { formatMoney, formatNumber, numberToPersianWords, toJalali } from '../utils/format';
 import { btnPrimary, btnSecondary, Modal } from './ui/CommonUI';
 
 interface SalePrintModalProps {
@@ -165,6 +165,10 @@ export function SalePrintModal({ sale, settings, onClose }: SalePrintModalProps)
               <span className="tabular-nums">{formatMoney(sale.remainingAmount, currency)}</span>
             </div>
           )}
+          <div className="w-full mt-2 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs text-slate-700">
+            مبلغ قابل پرداخت به حروف:{' '}
+            <strong className="text-blue-800">{numberToPersianWords(sale.totalAmount)} {currency}</strong>
+          </div>
         </div>
 
         {/* Footer */}

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Plus, Search, Download, Pencil, Trash2 } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { Plus, Search, Download, Pencil, Trash2, ScanBarcode } from 'lucide-react';
 import type { Product } from '../types';
 import { PRODUCT_CATEGORIES, PRODUCT_UNITS } from '../types';
 import type { ProductInput } from '../services/db';
@@ -10,8 +10,9 @@ import {
   formatPercent,
   parseSafeNum,
   todayISO,
+  toEnglishDigits,
 } from '../utils/format';
-import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, labelCls, Modal } from './ui/CommonUI';
+import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, labelCls, Modal, MoneyInput } from './ui/CommonUI';
 
 interface InventoryViewProps {
   currency: string;
@@ -23,6 +24,7 @@ interface InventoryViewProps {
 
 const EMPTY_FORM: ProductInput = {
   code: '',
+  barcode: '',
   name: '',
   category: PRODUCT_CATEGORIES[0],
   brand: '',
@@ -49,9 +51,12 @@ export function InventoryView({ currency, products, onCreate, onUpdate, onDelete
 
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [scanNotice, setScanNotice] = useState('');
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const codeInputRef = useRef<HTMLInputElement>(null);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = toEnglishDigits(search).trim().toLowerCase();
     return products.filter((p) => {
       if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
       if (onlyLowStock && p.stock > p.minStock) return false;
@@ -59,6 +64,7 @@ export function InventoryView({ currency, products, onCreate, onUpdate, onDelete
       return (
         p.name.toLowerCase().includes(q) ||
         p.code.toLowerCase().includes(q) ||
+        toEnglishDigits(p.barcode || '').toLowerCase().includes(q) ||
         (p.brand || '').toLowerCase().includes(q) ||
         (p.carModel || '').toLowerCase().includes(q) ||
         (p.shelf || '').toLowerCase().includes(q)
@@ -73,17 +79,21 @@ export function InventoryView({ currency, products, onCreate, onUpdate, onDelete
     return { totalCostValue, totalSaleValue, potentialProfit: totalSaleValue - totalCostValue, lowCount };
   }, [products]);
 
-  const openNew = () => {
+  const openNew = (prefillBarcode = '') => {
     setEditing(null);
-    setForm(EMPTY_FORM);
+    setForm({ ...EMPTY_FORM, barcode: prefillBarcode, code: prefillBarcode });
     setFormError('');
     setModalOpen(true);
+    if (prefillBarcode) {
+      setTimeout(() => nameInputRef.current?.focus(), 60);
+    }
   };
 
   const openEdit = (p: Product) => {
     setEditing(p);
     setForm({
       code: p.code,
+      barcode: p.barcode || '',
       name: p.name,
       category: p.category,
       brand: p.brand || '',
@@ -98,6 +108,24 @@ export function InventoryView({ currency, products, onCreate, onUpdate, onDelete
     });
     setFormError('');
     setModalOpen(true);
+  };
+
+  const handleBarcodeEnter = () => {
+    const raw = toEnglishDigits(search).trim();
+    if (!raw) return;
+    const norm = raw.toLowerCase();
+    const exact =
+      products.find((p) => toEnglishDigits(p.barcode || '').trim().toLowerCase() === norm && (p.barcode || '').trim() !== '') ||
+      products.find((p) => p.code.trim().toLowerCase() === norm);
+    if (exact) {
+      setScanNotice(`کالا پیدا شد: ${exact.name}`);
+      setSearch('');
+      openEdit(exact);
+    } else {
+      setScanNotice(`بارکد «${raw}» ثبت نشده است؛ فرم افزودن قطعه جدید باز شد.`);
+      setSearch('');
+      openNew(raw);
+    }
   };
 
   const handleSave = async () => {
@@ -139,9 +167,10 @@ export function InventoryView({ currency, products, onCreate, onUpdate, onDelete
   const handleExport = () => {
     exportToCSV(
       `inventory-${todayISO()}.csv`,
-      ['کد فنی', 'نام قطعه', 'دسته‌بندی', 'برند', 'خودروی سازگار', 'قفسه', 'موجودی', 'حداقل', 'واحد', 'قیمت خرید میانگین', 'قیمت فروش', 'ارزش خرید موجودی'],
+      ['کد فنی', 'بارکد', 'نام قطعه', 'دسته‌بندی', 'برند', 'خودروی سازگار', 'قفسه', 'موجودی', 'حداقل', 'واحد', 'قیمت خرید میانگین', 'قیمت فروش', 'ارزش خرید موجودی'],
       filtered.map((p) => [
         p.code,
+        p.barcode || '',
         p.name,
         p.category,
         p.brand || '',
@@ -173,7 +202,7 @@ export function InventoryView({ currency, products, onCreate, onUpdate, onDelete
             <Download className="w-4 h-4" />
             خروجی اکسل
           </button>
-          <button onClick={openNew} className={btnPrimary}>
+          <button onClick={() => openNew()} className={btnPrimary}>
             <Plus className="w-4 h-4" />
             افزودن قطعه جدید
           </button>
@@ -196,42 +225,59 @@ export function InventoryView({ currency, products, onCreate, onUpdate, onDelete
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center gap-3">
-        <div className="flex-1 min-w-[240px] relative">
-          <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="جستجوی نام قطعه، کد فنی، برند، خودروی سازگار یا قفسه..."
-            className={`${inputCls} pr-9`}
-          />
+      {/* Filters & Barcode Lookup */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex-1 min-w-[260px] relative">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setScanNotice('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleBarcodeEnter();
+                }
+              }}
+              placeholder="اسکن بارکدخوان (Enter) یا جستجوی نام، کد فنی، برند، خودرو، قفسه..."
+              className={`${inputCls} pr-9 border-blue-300 focus:border-blue-600`}
+            />
+          </div>
+          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className={`${inputCls} w-auto min-w-[180px]`}>
+            <option value="all">همه دسته‌بندی‌ها</option>
+            {PRODUCT_CATEGORIES.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+          <button
+            onClick={() => setOnlyLowStock((v) => !v)}
+            className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+              onlyLowStock
+                ? 'bg-red-50 border-red-300 text-red-700'
+                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            فقط کمبود موجودی ({formatNumber(stats.lowCount)})
+          </button>
         </div>
-        <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className={`${inputCls} w-auto min-w-[180px]`}>
-          <option value="all">همه دسته‌بندی‌ها</option>
-          {PRODUCT_CATEGORIES.map((c) => (
-            <option key={c} value={c}>{c}</option>
-          ))}
-        </select>
-        <button
-          onClick={() => setOnlyLowStock((v) => !v)}
-          className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-            onlyLowStock
-              ? 'bg-red-50 border-red-300 text-red-700'
-              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          فقط کمبود موجودی ({formatNumber(stats.lowCount)})
-        </button>
+        {scanNotice && (
+          <div className="flex items-center gap-1.5 text-xs text-blue-700 font-medium">
+            <ScanBarcode className="w-3.5 h-3.5" />
+            {scanNotice}
+          </div>
+        )}
       </div>
 
       {/* Table */}
       {filtered.length === 0 ? (
         <EmptyState
           title="قطعه‌ای یافت نشد"
-          description="قطعات لوازم یدکی خود را همراه با کد فنی، خودروی سازگار، قفسه و قیمت خرید و فروش ثبت کنید."
+          description="قطعات لوازم یدکی خود را همراه با کد فنی، بارکد، خودروی سازگار، قفسه و قیمت خرید و فروش ثبت کنید."
           actionLabel="افزودن اولین قطعه"
-          onAction={openNew}
+          onAction={() => openNew()}
         />
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -264,6 +310,7 @@ export function InventoryView({ currency, products, onCreate, onUpdate, onDelete
                       </td>
                       <td className="py-3 px-3">
                         <div className="font-mono text-xs text-slate-900">{p.code}</div>
+                        {p.barcode && <div className="font-mono text-[11px] text-blue-700 mt-0.5">{p.barcode}</div>}
                         {p.shelf && <div className="text-[11px] text-slate-500 mt-0.5">قفسه {p.shelf}</div>}
                       </td>
                       <td className="py-3 px-3 text-xs text-slate-600">{p.category}</td>
@@ -328,12 +375,29 @@ export function InventoryView({ currency, products, onCreate, onUpdate, onDelete
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
               <label className={labelCls}>نام قطعه *</label>
-              <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="مثلاً لنت ترمز جلو پژو ۴۰۵" className={inputCls} />
+              <input ref={nameInputRef} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="مثلاً لنت ترمز جلو پژو ۴۰۵" className={inputCls} />
             </div>
             <div>
-              <label className={labelCls}>کد فنی / بارکد *</label>
-              <input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="BP-405" className={`${inputCls} font-mono`} />
+              <label className={labelCls}>کد فنی *</label>
+              <input ref={codeInputRef} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="BP-405" className={`${inputCls} font-mono`} />
             </div>
+          </div>
+
+          <div>
+            <label className={labelCls}>بارکد کالا (اسکن با بارکدخوان — اختیاری)</label>
+            <input
+              value={form.barcode || ''}
+              onChange={(e) => setForm({ ...form, barcode: toEnglishDigits(e.target.value) })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (!form.code.trim()) codeInputRef.current?.focus();
+                  else nameInputRef.current?.focus();
+                }
+              }}
+              placeholder="مکان‌نما را اینجا بگذارید و بارکد را اسکن کنید..."
+              className={`${inputCls} font-mono border-blue-300 bg-blue-50/40`}
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -358,7 +422,26 @@ export function InventoryView({ currency, products, onCreate, onUpdate, onDelete
             <input value={form.carModel} onChange={(e) => setForm({ ...form, carModel: e.target.value })} placeholder="مثلاً پژو ۴۰۵، پارس، سمند، تیبا، دنا..." className={inputCls} />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={labelCls}>قیمت خرید ({currency})</label>
+              <MoneyInput
+                value={form.avgBuyPrice}
+                currency={currency}
+                onChange={(n) => setForm({ ...form, avgBuyPrice: n })}
+              />
+            </div>
+            <div>
+              <label className={labelCls}>قیمت فروش ({currency})</label>
+              <MoneyInput
+                value={form.salePrice}
+                currency={currency}
+                onChange={(n) => setForm({ ...form, salePrice: n })}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
             <div>
               <label className={labelCls}>واحد</label>
               <select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} className={inputCls}>
@@ -367,19 +450,11 @@ export function InventoryView({ currency, products, onCreate, onUpdate, onDelete
             </div>
             <div>
               <label className={labelCls}>موجودی فعلی</label>
-              <input type="text" value={form.stock} onChange={(e) => setForm({ ...form, stock: Math.max(0, parseSafeNum(e.target.value)) })} className={`${inputCls} tabular-nums`} />
+              <input type="text" dir="ltr" value={form.stock || ''} placeholder="0" onChange={(e) => setForm({ ...form, stock: Math.max(0, parseSafeNum(e.target.value)) })} className={`${inputCls} tabular-nums text-left font-semibold`} />
             </div>
             <div>
               <label className={labelCls}>حداقل هشدار</label>
-              <input type="text" value={form.minStock} onChange={(e) => setForm({ ...form, minStock: Math.max(0, parseSafeNum(e.target.value)) })} className={`${inputCls} tabular-nums`} />
-            </div>
-            <div>
-              <label className={labelCls}>قیمت خرید ({currency})</label>
-              <input type="text" value={form.avgBuyPrice} onChange={(e) => setForm({ ...form, avgBuyPrice: Math.max(0, parseSafeNum(e.target.value)) })} className={`${inputCls} tabular-nums`} />
-            </div>
-            <div>
-              <label className={labelCls}>قیمت فروش ({currency})</label>
-              <input type="text" value={form.salePrice} onChange={(e) => setForm({ ...form, salePrice: Math.max(0, parseSafeNum(e.target.value)) })} className={`${inputCls} tabular-nums`} />
+              <input type="text" dir="ltr" value={form.minStock || ''} placeholder="3" onChange={(e) => setForm({ ...form, minStock: Math.max(0, parseSafeNum(e.target.value)) })} className={`${inputCls} tabular-nums text-left font-semibold`} />
             </div>
           </div>
 
