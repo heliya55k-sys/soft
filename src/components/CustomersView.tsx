@@ -4,7 +4,7 @@ import type { Customer, Payment, Sale, SimplePaymentMethod } from '../types';
 import { SIMPLE_PAYMENT_METHODS } from '../types';
 import type { CustomerInput } from '../services/db';
 import { exportToCSV, formatMoney, formatNumber, parseSafeNum, toJalali, todayISO } from '../utils/format';
-import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, labelCls, Modal } from './ui/CommonUI';
+import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, JalaliDateInput, labelCls, Modal } from './ui/CommonUI';
 
 interface CustomersViewProps {
   currency: string;
@@ -317,8 +317,8 @@ export function CustomersView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className={labelCls}>تاریخ</label>
-              <input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} className={inputCls} />
+              <label className={labelCls}>تاریخ (شمسی)</label>
+              <JalaliDateInput value={payDate} onChange={setPayDate} />
             </div>
             <div>
               <label className={labelCls}>روش</label>

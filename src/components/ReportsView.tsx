@@ -21,7 +21,7 @@ import {
   isDateInRange,
   todayISO,
 } from '../utils/format';
-import { btnPrimary, btnSecondary, inputCls } from './ui/CommonUI';
+import { btnPrimary, btnSecondary, JalaliDateInput } from './ui/CommonUI';
 
 interface ReportsViewProps {
   currency: string;
@@ -98,7 +98,7 @@ export function ReportsView({ currency, sales, expenses, referrers }: ReportsVie
   const comparisonData = [
     { name: 'فروش خالص', مبلغ: pnl.netSales },
     { name: 'بهای تمام‌شده', مبلغ: pnl.cogs },
-    { name: 'هزینه و پورسانت', مبلغ: pnl.operatingExpenses + pnl.referralCommissions },
+    { name: pnl.referralCommissions > 0 ? 'هزینه و پورسانت' : 'هزینه‌ها', مبلغ: pnl.operatingExpenses + pnl.referralCommissions },
     { name: pnl.netProfit >= 0 ? 'سود خالص' : 'زیان خالص', مبلغ: Math.abs(pnl.netProfit) },
   ];
 
@@ -164,7 +164,7 @@ export function ReportsView({ currency, sales, expenses, referrers }: ReportsVie
         <div>
           <h1 className="text-xl font-bold text-slate-900">گزارش جامع سود و زیان</h1>
           <p className="text-xs text-slate-500 mt-1">
-            بر اساس قیمت تمام‌شده واقعی لحظه فروش و بدون دوباره‌شماری پرداخت‌های پورسانت
+            بر اساس قیمت تمام‌شده واقعی لحظه فروش و هزینه‌های ثبت‌شده
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -195,11 +195,11 @@ export function ReportsView({ currency, sales, expenses, referrers }: ReportsVie
           ))}
         </div>
         {preset === 'custom' && (
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-slate-500">از:</span>
-            <input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className={`${inputCls} w-auto`} />
+            <JalaliDateInput value={customStart} onChange={setCustomStart} allowEmpty showTodayButton={false} className="w-36" />
             <span className="text-slate-500">تا:</span>
-            <input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className={`${inputCls} w-auto`} />
+            <JalaliDateInput value={customEnd} onChange={setCustomEnd} showTodayButton={false} className="w-36" />
           </div>
         )}
       </div>
@@ -237,10 +237,12 @@ export function ReportsView({ currency, sales, expenses, referrers }: ReportsVie
             <span className="text-slate-600">کسر می‌شود: هزینه‌های عملیاتی مغازه</span>
             <span className="tabular-nums text-red-700">−{formatMoney(pnl.operatingExpenses)}</span>
           </div>
-          <div className="px-6 py-3 flex justify-between">
-            <span className="text-slate-600">کسر می‌شود: پورسانت معرف‌ها (مکانیک‌ها / بازاریاب‌ها)</span>
-            <span className="tabular-nums text-amber-700">−{formatMoney(pnl.referralCommissions)}</span>
-          </div>
+          {pnl.referralCommissions > 0 && (
+            <div className="px-6 py-3 flex justify-between">
+              <span className="text-slate-600">کسر می‌شود: پورسانت معرف‌ها</span>
+              <span className="tabular-nums text-amber-700">−{formatMoney(pnl.referralCommissions)}</span>
+            </div>
+          )}
           <div
             className={`px-6 py-4 flex justify-between items-center font-bold text-base ${
               pnl.netProfit >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-red-50 text-red-900'
@@ -281,7 +283,9 @@ export function ReportsView({ currency, sales, expenses, referrers }: ReportsVie
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <h3 className="text-sm font-bold text-slate-900 mb-4">ترکیب هزینه‌ها و پورسانت</h3>
+          <h3 className="text-sm font-bold text-slate-900 mb-4">
+            {pnl.referralCommissions > 0 ? 'ترکیب هزینه‌ها و پورسانت' : 'ترکیب هزینه‌ها'}
+          </h3>
           {expenseBreakdown.length === 0 ? (
             <div className="h-64 flex items-center justify-center text-xs text-slate-400">در این بازه هزینه‌ای ثبت نشده است</div>
           ) : (
@@ -313,8 +317,8 @@ export function ReportsView({ currency, sales, expenses, referrers }: ReportsVie
         </div>
       </div>
 
-      {/* Top Products & Referrers Tables */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+      {/* Top Products (+ optional Referrers if any exist) */}
+      <div className={`grid grid-cols-1 ${referrerPerformance.length > 0 ? 'xl:grid-cols-2' : ''} gap-5`}>
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <h3 className="text-sm font-bold text-slate-900 mb-3">سودآورترین قطعات فروخته‌شده</h3>
           {topProducts.length === 0 ? (
@@ -343,11 +347,9 @@ export function ReportsView({ currency, sales, expenses, referrers }: ReportsVie
           )}
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <h3 className="text-sm font-bold text-slate-900 mb-3">بازدهی و سودآوری معرف‌ها</h3>
-          {referrerPerformance.length === 0 ? (
-            <div className="py-8 text-center text-xs text-slate-400">در این بازه فروشی با معرف ثبت نشده است</div>
-          ) : (
+        {referrerPerformance.length > 0 && (
+          <div className="bg-white border border-slate-200 rounded-xl p-5">
+            <h3 className="text-sm font-bold text-slate-900 mb-3">فروش‌های دارای معرف</h3>
             <table className="w-full text-xs">
               <thead className="border-b border-slate-200 text-slate-500">
                 <tr>
@@ -368,8 +370,8 @@ export function ReportsView({ currency, sales, expenses, referrers }: ReportsVie
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

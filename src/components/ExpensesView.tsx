@@ -4,7 +4,7 @@ import type { Expense, SimplePaymentMethod } from '../types';
 import { EXPENSE_CATEGORIES, SIMPLE_PAYMENT_METHODS } from '../types';
 import type { ExpenseInput } from '../services/db';
 import { exportToCSV, formatMoney, formatNumber, parseSafeNum, toJalali, todayISO } from '../utils/format';
-import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, labelCls, Modal } from './ui/CommonUI';
+import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, JalaliDateInput, labelCls, Modal } from './ui/CommonUI';
 
 interface ExpensesViewProps {
   currency: string;
@@ -225,8 +225,8 @@ export function ExpensesView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className={labelCls}>تاریخ</label>
-              <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className={inputCls} />
+              <label className={labelCls}>تاریخ (شمسی)</label>
+              <JalaliDateInput value={form.date} onChange={(iso) => setForm({ ...form, date: iso })} />
             </div>
             <div>
               <label className={labelCls}>روش پرداخت</label>

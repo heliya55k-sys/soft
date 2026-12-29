@@ -148,12 +148,12 @@ export function DashboardView({
     [cheques],
   );
 
-  const topReferrers = useMemo(
+  const recentSales = useMemo(
     () =>
-      [...referrers]
-        .sort((a, b) => b.totalSalesAmount - a.totalSalesAmount)
-        .slice(0, 5),
-    [referrers],
+      [...sales]
+        .sort((a, b) => b.date.localeCompare(a.date) || b.invoiceNumber.localeCompare(a.invoiceNumber))
+        .slice(0, 6),
+    [sales],
   );
 
   const handleSeed = async () => {
@@ -202,7 +202,7 @@ export function DashboardView({
             <h2 className="text-base font-bold text-slate-900 mb-1">خوش آمدید! فروشگاه شما آماده ثبت اطلاعات است</h2>
             <p className="text-sm text-slate-600 leading-6">
               می‌توانید همین الان کالاها و فاکتورهای واقعی خود را ثبت کنید، یا برای آشنایی سریع با
-              گزارش سود و زیان و سیستم معرف‌ها، یک مجموعه اطلاعات نمونه لوازم یدکی را بارگذاری کنید.
+              امکانات و گزارش سود و زیان، یک مجموعه اطلاعات نمونه لوازم یدکی را بارگذاری کنید.
             </p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
@@ -251,15 +251,15 @@ export function DashboardView({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs font-medium text-slate-500 mb-2">هزینه‌ها و پورسانت معرف</div>
+          <div className="text-xs font-medium text-slate-500 mb-2">هزینه‌های مغازه</div>
           <div className="text-2xl font-bold text-slate-900 tabular-nums">
             {formatMoney(metrics.operatingExpenses + metrics.commissions)}
             <span className="text-xs font-normal text-slate-500 mr-1.5">{currency}</span>
           </div>
           <div className="text-xs text-slate-500 mt-2 tabular-nums">
-            هزینه مغازه: {formatMoney(metrics.operatingExpenses)}
-            <span className="mx-1.5" aria-hidden="true">·</span>
-            پورسانت: {formatMoney(metrics.commissions)}
+            {metrics.commissions > 0
+              ? `هزینه مغازه: ${formatMoney(metrics.operatingExpenses)} · پورسانت: ${formatMoney(metrics.commissions)}`
+              : `${formatNumber(filteredExpenses.length)} ردیف هزینه ثبت‌شده`}
           </div>
         </div>
 
@@ -270,7 +270,9 @@ export function DashboardView({
             <span className="text-xs font-normal text-slate-500 mr-1.5">{currency}</span>
           </div>
           <div className="text-xs text-slate-500 mt-2 tabular-nums">
-            طلب پورسانت معرف‌ها: {formatMoney(metrics.pendingCommission, currency)}
+            {metrics.pendingCommission > 0
+              ? `طلب پورسانت معرف‌ها: ${formatMoney(metrics.pendingCommission, currency)}`
+              : `${formatNumber(customers.filter((c) => c.balance > 0).length)} مشتری دارای مانده بدهی`}
           </div>
         </div>
       </div>
@@ -332,44 +334,49 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* Top Referrers */}
+        {/* Recent Sales */}
         <div className="xl:col-span-4 bg-white border border-slate-200 rounded-xl p-5 flex flex-col">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-bold text-slate-900">برترین معرف‌های مغازه</h2>
+            <h2 className="text-sm font-bold text-slate-900">آخرین فاکتورهای فروش</h2>
             <button
-              onClick={() => onNavigate('referrers')}
+              onClick={() => onNavigate('sales')}
               className="text-xs font-medium text-blue-700 hover:text-blue-800 cursor-pointer whitespace-nowrap"
             >
-              مدیریت معرف‌ها
+              مشاهده همه
             </button>
           </div>
-          {topReferrers.length === 0 ? (
+          {recentSales.length === 0 ? (
             <div className="flex-1 flex items-center justify-center text-xs text-slate-400 py-10">
-              هنوز معرفی ثبت نشده است
+              هنوز فاکتوری ثبت نشده است
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {topReferrers.map((ref) => {
-                const owed = Math.max(0, ref.totalCommission - ref.paidCommission);
-                return (
-                  <div key={ref.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 truncate">{ref.name}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        {ref.role}
-                        <span className="mx-1.5" aria-hidden="true">·</span>
-                        {formatNumber(ref.totalSalesCount)} فاکتور
-                      </div>
-                    </div>
-                    <div className="text-left shrink-0 tabular-nums">
-                      <div className="text-sm font-semibold text-slate-900">{formatMoney(ref.totalSalesAmount)}</div>
-                      <div className={`text-xs mt-0.5 ${owed > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
-                        {owed > 0 ? `طلب: ${formatMoney(owed)}` : 'تسویه‌شده'}
-                      </div>
+              {recentSales.map((s) => (
+                <div key={s.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-slate-900 truncate">{s.customerName}</div>
+                    <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                      <span className="font-mono">{s.invoiceNumber}</span>
+                      <span className="mx-1.5" aria-hidden="true">·</span>
+                      {toJalali(s.date)}
                     </div>
                   </div>
-                );
-              })}
+                  <div className="text-left shrink-0 tabular-nums">
+                    <div className="text-sm font-semibold text-slate-900">{formatMoney(s.totalAmount)}</div>
+                    <div
+                      className={`text-xs mt-0.5 ${
+                        s.status === 'تسویه‌شده'
+                          ? 'text-emerald-700'
+                          : s.status === 'پرداخت جزئی'
+                            ? 'text-amber-700'
+                            : 'text-red-700'
+                      }`}
+                    >
+                      {s.status}
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>

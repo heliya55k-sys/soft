@@ -12,7 +12,7 @@ import {
   toJalali,
   todayISO,
 } from '../utils/format';
-import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, labelCls, Modal } from './ui/CommonUI';
+import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, JalaliDateInput, labelCls, Modal } from './ui/CommonUI';
 
 interface ReferrersViewProps {
   currency: string;
@@ -376,8 +376,8 @@ export function ReferrersView({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className={labelCls}>تاریخ پرداخت</label>
-                <input type="date" value={settleDate} onChange={(e) => setSettleDate(e.target.value)} className={inputCls} />
+                <label className={labelCls}>تاریخ پرداخت (شمسی)</label>
+                <JalaliDateInput value={settleDate} onChange={setSettleDate} />
               </div>
               <div>
                 <label className={labelCls}>روش پرداخت</label>

@@ -80,6 +80,90 @@ export function toJalaliShort(iso: string): string {
   return jalaliShortMonthDay.format(date);
 }
 
+export function gregorianToJalali(gy: number, gm: number, gd: number): [number, number, number] {
+  const gdm = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+  const gy2 = gm > 2 ? gy + 1 : gy;
+  let days =
+    355666 +
+    365 * gy +
+    Math.floor((gy2 + 3) / 4) -
+    Math.floor((gy2 + 99) / 100) +
+    Math.floor((gy2 + 399) / 400) +
+    gd +
+    gdm[gm - 1];
+  let jy = -1595 + 33 * Math.floor(days / 12053);
+  days %= 12053;
+  jy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+  if (days > 365) {
+    jy += Math.floor((days - 1) / 365);
+    days = (days - 1) % 365;
+  }
+  const jm = days < 186 ? 1 + Math.floor(days / 31) : 7 + Math.floor((days - 186) / 30);
+  const jd = days < 186 ? 1 + (days % 31) : 1 + ((days - 186) % 30);
+  return [jy, jm, jd];
+}
+
+export function jalaliToGregorian(jy: number, jm: number, jd: number): [number, number, number] {
+  let y = jy + 1595;
+  let days =
+    -355668 +
+    365 * y +
+    Math.floor(y / 33) * 8 +
+    Math.floor(((y % 33) + 3) / 4) +
+    jd +
+    (jm < 7 ? (jm - 1) * 31 : (jm - 7) * 30 + 186);
+  let gy = 400 * Math.floor(days / 146097);
+  days %= 146097;
+  if (days > 36524) {
+    days -= 1;
+    gy += 100 * Math.floor(days / 36524);
+    days %= 36524;
+    if (days >= 365) days += 1;
+  }
+  gy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+  if (days > 365) {
+    gy += Math.floor((days - 1) / 365);
+    days = (days - 1) % 365;
+  }
+  let gd = days + 1;
+  const isLeap = (gy % 4 === 0 && gy % 100 !== 0) || gy % 400 === 0;
+  const salA = [0, 31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  let gm = 0;
+  while (gm < 13 && gd > salA[gm]) {
+    gd -= salA[gm];
+    gm += 1;
+  }
+  return [gy, gm, gd];
+}
+
+export function isJalaliLeap(jy: number): boolean {
+  const [gy, gm, gd] = jalaliToGregorian(jy, 12, 30);
+  const [ry, rm, rd] = gregorianToJalali(gy, gm, gd);
+  return ry === jy && rm === 12 && rd === 30;
+}
+
+export function isoToJalaliInput(iso: string): string {
+  if (!iso) return '';
+  const parts = iso.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return iso;
+  const [jy, jm, jd] = gregorianToJalali(parts[0], parts[1], parts[2]);
+  return `${String(jy).padStart(4, '0')}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`;
+}
+
+export function jalaliInputToISO(input: string): string | null {
+  const clean = toEnglishDigits(input).replace(/[-.]/g, '/').trim();
+  const parts = clean.split('/').filter(Boolean);
+  if (parts.length !== 3 || !parts.every((p) => /^\d+$/.test(p))) return null;
+  const [jy, jm, jd] = parts.map(Number);
+  if (jy < 1300 || jy > 1500 || jm < 1 || jm > 12 || jd < 1) return null;
+  const maxDay = jm <= 6 ? 31 : jm <= 11 ? 30 : isJalaliLeap(jy) ? 30 : 29;
+  if (jd > maxDay) return null;
+  const [gy, gm, gd] = jalaliToGregorian(jy, jm, jd);
+  return `${String(gy).padStart(4, '0')}-${String(gm).padStart(2, '0')}-${String(gd).padStart(2, '0')}`;
+}
+
 export function daysUntil(iso: string): number {
   const target = parseISODate(iso);
   const now = parseISODate(todayISO());

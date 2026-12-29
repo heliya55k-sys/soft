@@ -1,6 +1,13 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { X, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
-import { formatInputNumber, numberToPersianWords, parseSafeNum } from '../../utils/format';
+import {
+  formatInputNumber,
+  isoToJalaliInput,
+  jalaliInputToISO,
+  numberToPersianWords,
+  parseSafeNum,
+  todayISO,
+} from '../../utils/format';
 
 export interface ModalProps {
   open: boolean;
@@ -239,6 +246,92 @@ export function MoneyInput({
         <div className="text-[11px] font-medium text-blue-700 leading-4">
           {numberToPersianWords(numeric)} {currency}
         </div>
+      )}
+    </div>
+  );
+}
+
+export function JalaliDateInput({
+  value,
+  onChange,
+  placeholder = '1405/01/01',
+  className = '',
+  showTodayButton = true,
+  allowEmpty = false,
+}: {
+  value: string;
+  onChange: (iso: string) => void;
+  placeholder?: string;
+  className?: string;
+  showTodayButton?: boolean;
+  allowEmpty?: boolean;
+}) {
+  const [text, setText] = useState(() => isoToJalaliInput(value));
+  const [invalid, setInvalid] = useState(false);
+
+  useEffect(() => {
+    setText(isoToJalaliInput(value));
+    setInvalid(false);
+  }, [value]);
+
+  const handleChange = (raw: string) => {
+    setText(raw);
+    if (!raw.trim() && allowEmpty) {
+      setInvalid(false);
+      onChange('');
+      return;
+    }
+    const iso = jalaliInputToISO(raw);
+    if (iso) {
+      setInvalid(false);
+      onChange(iso);
+    } else {
+      setInvalid(true);
+    }
+  };
+
+  const handleBlur = () => {
+    if (!text.trim() && allowEmpty) {
+      setInvalid(false);
+      return;
+    }
+    const iso = jalaliInputToISO(text);
+    if (iso) {
+      setText(isoToJalaliInput(iso));
+      setInvalid(false);
+    } else {
+      setText(isoToJalaliInput(value));
+      setInvalid(false);
+    }
+  };
+
+  return (
+    <div className={`flex items-center gap-1.5 ${className}`}>
+      <input
+        type="text"
+        dir="ltr"
+        inputMode="numeric"
+        value={text}
+        onChange={(e) => handleChange(e.target.value)}
+        onBlur={handleBlur}
+        placeholder={placeholder}
+        className={`${inputCls} text-center tabular-nums font-medium ${
+          invalid ? 'border-amber-500 focus:border-amber-500 focus:ring-amber-500/20' : ''
+        }`}
+      />
+      {showTodayButton && (
+        <button
+          type="button"
+          onClick={() => {
+            const iso = todayISO();
+            onChange(iso);
+            setText(isoToJalaliInput(iso));
+            setInvalid(false);
+          }}
+          className="px-2.5 py-2 text-xs font-medium text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          امروز
+        </button>
       )}
     </div>
   );

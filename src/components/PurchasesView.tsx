@@ -19,7 +19,7 @@ import {
   toJalali,
   todayISO,
 } from '../utils/format';
-import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, labelCls, Modal } from './ui/CommonUI';
+import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, JalaliDateInput, labelCls, Modal } from './ui/CommonUI';
 
 interface PurchasesViewProps {
   currency: string;
@@ -394,8 +394,8 @@ export function PurchasesView({
               <input value={invoiceNumber} onChange={(e) => setInvoiceNumber(e.target.value)} className={`${inputCls} font-mono`} />
             </div>
             <div>
-              <label className={labelCls}>تاریخ خرید</label>
-              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} />
+              <label className={labelCls}>تاریخ خرید (شمسی)</label>
+              <JalaliDateInput value={date} onChange={setDate} />
             </div>
             <div>
               <label className={labelCls}>تأمین‌کننده</label>
@@ -563,8 +563,8 @@ export function PurchasesView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className={labelCls}>تاریخ</label>
-              <input type="date" value={paySupDate} onChange={(e) => setPaySupDate(e.target.value)} className={inputCls} />
+              <label className={labelCls}>تاریخ (شمسی)</label>
+              <JalaliDateInput value={paySupDate} onChange={setPaySupDate} />
             </div>
             <div>
               <label className={labelCls}>روش پرداخت</label>

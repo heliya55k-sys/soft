@@ -94,13 +94,13 @@ const LOCAL_UID = 'local_admin';
 const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
   { id: 'sales', label: 'فاکتور فروش', icon: ShoppingCart },
-  { id: 'referrers', label: 'معرف‌ها و پورسانت', icon: UserCheck },
   { id: 'inventory', label: 'انبار و کالاها', icon: Package },
   { id: 'purchases', label: 'خرید و تأمین‌کنندگان', icon: Truck },
   { id: 'expenses', label: 'هزینه‌های مغازه', icon: Wallet },
   { id: 'customers', label: 'مشتریان و بدهکاران', icon: Users },
   { id: 'cheques', label: 'مدیریت چک‌ها', icon: FileSpreadsheet },
   { id: 'reports', label: 'گزارش سود و زیان', icon: BarChart3 },
+  { id: 'referrers', label: 'معرف‌ها', icon: UserCheck },
   { id: 'settings', label: 'تنظیمات و پشتیبان', icon: Settings },
 ];
 

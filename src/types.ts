@@ -238,6 +238,7 @@ export interface Payment {
 }
 
 export const PRODUCT_CATEGORIES = [
+  'بدون دسته‌بندی',
   'لنت و سیستم ترمز',
   'قطعات موتوری',
   'جلوبندی و تعلیق',

@@ -23,7 +23,7 @@ import {
   toEnglishDigits,
 } from '../utils/format';
 import type { CreateSaleInput } from '../services/db';
-import { btnPrimary, btnSecondary, inputCls, labelCls, Modal, MoneyInput } from './ui/CommonUI';
+import { btnPrimary, btnSecondary, inputCls, JalaliDateInput, labelCls, Modal, MoneyInput } from './ui/CommonUI';
 
 interface SaleFormModalProps {
   open: boolean;
@@ -93,6 +93,7 @@ export function SaleFormModal({
   const [commissionType, setCommissionType] = useState<SaleCommissionType>('none');
   const [commissionValue, setCommissionValue] = useState(0);
   const [showReferrerOnPrint, setShowReferrerOnPrint] = useState(false);
+  const [showReferrerDetails, setShowReferrerDetails] = useState(false);
   const [showAddReferrer, setShowAddReferrer] = useState(false);
   const [newRefName, setNewRefName] = useState('');
   const [newRefRole, setNewRefRole] = useState<string>(REFERRER_ROLES[0]);
@@ -125,6 +126,7 @@ export function SaleFormModal({
       setCommissionType('none');
       setCommissionValue(0);
       setShowReferrerOnPrint(false);
+      setShowReferrerDetails(false);
       setInvoiceDiscount('0');
       setTaxPercent(String(defaultTaxPercent));
       setPaymentMethod('کارتخوان');
@@ -172,6 +174,7 @@ export function SaleFormModal({
       setCommissionType('none');
       setCommissionValue(0);
       setReferrerNote('');
+      setShowReferrerDetails(false);
     }
   };
 
@@ -455,8 +458,8 @@ export function SaleFormModal({
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {/* Date & Invoice */}
           <div>
-            <label className={labelCls}>تاریخ فاکتور</label>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} />
+            <label className={labelCls}>تاریخ فاکتور (شمسی)</label>
+            <JalaliDateInput value={date} onChange={setDate} />
           </div>
 
           {/* Customer */}
@@ -485,7 +488,7 @@ export function SaleFormModal({
           {/* Referrer Selection (معرف) */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-semibold text-slate-900">معرف (توسط چه کسی معرفی شده؟)</label>
+              <label className="text-xs font-medium text-slate-700">معرف (اختیاری)</label>
               <button
                 type="button"
                 onClick={() => setShowAddReferrer((v) => !v)}
@@ -498,9 +501,9 @@ export function SaleFormModal({
             <select
               value={referrerId}
               onChange={(e) => handleSelectReferrer(e.target.value)}
-              className={`${inputCls} ${selectedReferrer ? 'border-blue-500 ring-1 ring-blue-500/20' : ''}`}
+              className={inputCls}
             >
-              <option value="">بدون معرف (مراجعه مستقیم)</option>
+              <option value="">بدون معرف</option>
               {referrers.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name} ({r.role})
@@ -576,9 +579,23 @@ export function SaleFormModal({
           </div>
         )}
 
-        {/* Active Referrer Commission Details */}
+        {/* Active Referrer Commission Details (Collapsed by default) */}
         {selectedReferrer && (
-          <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+          <div className="space-y-2">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showReferrerDetails}
+                onChange={(e) => setShowReferrerDetails(e.target.checked)}
+                className="rounded border-slate-300 text-blue-700"
+              />
+              ثبت پورسانت / یادداشت معرف
+              {!showReferrerDetails && totals.commissionAmount > 0 && (
+                <span className="text-amber-700 tabular-nums">({formatMoney(totals.commissionAmount, currency)})</span>
+              )}
+            </label>
+            {showReferrerDetails && (
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
             <div>
               <label className={labelCls}>نحوه محاسبه پورسانت</label>
               <select
@@ -627,6 +644,8 @@ export function SaleFormModal({
                 نمایش روی چاپ فاکتور
               </label>
             </div>
+              </div>
+            )}
           </div>
         )}
 

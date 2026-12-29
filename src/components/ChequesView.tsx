@@ -4,7 +4,7 @@ import type { Cheque, ChequeStatus, ChequeType } from '../types';
 import { CHEQUE_STATUSES } from '../types';
 import type { ChequeInput } from '../services/db';
 import { daysUntil, exportToCSV, formatMoney, formatNumber, parseSafeNum, toJalali, todayISO } from '../utils/format';
-import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, labelCls, Modal } from './ui/CommonUI';
+import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, JalaliDateInput, labelCls, Modal } from './ui/CommonUI';
 
 interface ChequesViewProps {
   currency: string;
@@ -226,8 +226,8 @@ export function ChequesView({ currency, cheques, onCreate, onUpdateStatus, onDel
               <input value={form.amount || ''} onChange={(e) => setForm({ ...form, amount: Math.max(0, parseSafeNum(e.target.value)) })} className={`${inputCls} tabular-nums`} />
             </div>
             <div>
-              <label className={labelCls}>تاریخ سررسید</label>
-              <input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} className={inputCls} />
+              <label className={labelCls}>تاریخ سررسید (شمسی)</label>
+              <JalaliDateInput value={form.dueDate} onChange={(iso) => setForm({ ...form, dueDate: iso })} />
             </div>
           </div>
           <div>

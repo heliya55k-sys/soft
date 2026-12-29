@@ -10,7 +10,7 @@ import {
   toJalali,
   todayISO,
 } from '../utils/format';
-import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, labelCls, Modal } from './ui/CommonUI';
+import { btnPrimary, btnSecondary, ConfirmDialog, EmptyState, inputCls, JalaliDateInput, labelCls, Modal } from './ui/CommonUI';
 
 interface SalesViewProps {
   currency: string;
@@ -191,7 +191,7 @@ export function SalesView({
                   <th className="py-3 px-4 text-right font-medium">شماره فاکتور</th>
                   <th className="py-3 px-3 text-right font-medium">تاریخ</th>
                   <th className="py-3 px-3 text-right font-medium">مشتری</th>
-                  <th className="py-3 px-3 text-right font-medium">معرف / پورسانت</th>
+                  <th className="py-3 px-3 text-right font-medium">معرف</th>
                   <th className="py-3 px-3 text-left font-medium">مبلغ کل</th>
                   <th className="py-3 px-3 text-left font-medium">سود خالص</th>
                   <th className="py-3 px-3 text-right font-medium">وضعیت تسویه</th>
@@ -212,14 +212,9 @@ export function SalesView({
                     </td>
                     <td className="py-3 px-3">
                       {s.referrerName ? (
-                        <div>
-                          <div className="text-xs font-medium text-slate-900">{s.referrerName}</div>
-                          <div className="text-[11px] text-amber-700 tabular-nums mt-0.5">
-                            پورسانت: {formatMoney(s.commissionAmount, currency)}
-                          </div>
-                        </div>
+                        <span className="text-xs text-slate-700">{s.referrerName}</span>
                       ) : (
-                        <span className="text-xs text-slate-400">مستقیم</span>
+                        <span className="text-xs text-slate-400">—</span>
                       )}
                     </td>
                     <td className="py-3 px-3 text-left tabular-nums text-xs font-semibold text-slate-900 whitespace-nowrap">
@@ -274,9 +269,11 @@ export function SalesView({
             <span className="text-slate-600">
               جمع کل فروش: <strong className="text-slate-900">{formatMoney(summary.totalAmount, currency)}</strong>
             </span>
-            <span className="text-amber-700">
-              مجموع پورسانت معرف‌ها: <strong>{formatMoney(summary.totalCommission, currency)}</strong>
-            </span>
+            {summary.totalCommission > 0 && (
+              <span className="text-amber-700">
+                مجموع پورسانت معرف‌ها: <strong>{formatMoney(summary.totalCommission, currency)}</strong>
+              </span>
+            )}
             <span className="text-red-700">
               مجموع مانده بدهی: <strong>{formatMoney(summary.totalRemaining, currency)}</strong>
             </span>
@@ -324,8 +321,8 @@ export function SalesView({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className={labelCls}>تاریخ دریافت</label>
-                <input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} className={inputCls} />
+                <label className={labelCls}>تاریخ دریافت (شمسی)</label>
+                <JalaliDateInput value={payDate} onChange={setPayDate} />
               </div>
               <div>
                 <label className={labelCls}>روش پرداخت</label>
