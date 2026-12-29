@@ -1,0 +1,317 @@
+{
+  "entities": {
+    "ShopSettings": {
+      "title": "ShopSettings",
+      "description": "Shop profile, print settings, currency preferences, and demo seed state.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "managerName": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 300 },
+        "invoiceFooter": { "type": "string", "maxLength": 300 },
+        "currency": { "type": "string", "enum": ["تومان", "ریال"] },
+        "defaultTaxPercent": { "type": "number" },
+        "seeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "shopName", "currency", "defaultTaxPercent", "seeded", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Auto spare part item with vehicle compatibility, shelf location, weighted average buy price, and stock.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "carModel": { "type": "string", "maxLength": 150 },
+        "shelf": { "type": "string", "maxLength": 40 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "stock": { "type": "number" },
+        "minStock": { "type": "number" },
+        "avgBuyPrice": { "type": "number" },
+        "salePrice": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "name", "category", "unit", "stock", "minStock", "avgBuyPrice", "salePrice", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer account and running receivable balance.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "carInfo": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 250 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "totalPurchased": { "type": "number" },
+        "balance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "totalPurchased", "balance", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Wholesale supplier account and payable balance.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contactName": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 250 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "totalSupplied": { "type": "number" },
+        "balance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "totalSupplied", "balance", "createdAt", "updatedAt"]
+    },
+    "Referrer": {
+      "title": "Referrer",
+      "description": "Mechanic, repair shop, electrician, or marketer referring sales to the shop.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "commissionType": { "type": "string", "enum": ["percent_sales", "percent_profit", "fixed"] },
+        "commissionValue": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "totalSalesAmount": { "type": "number" },
+        "totalSalesCount": { "type": "number" },
+        "totalCommission": { "type": "number" },
+        "paidCommission": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "role",
+        "commissionType",
+        "commissionValue",
+        "totalSalesAmount",
+        "totalSalesCount",
+        "totalCommission",
+        "paidCommission",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Sales invoice with line items, cost snapshot, profit, payment status, and referrer commission.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 30 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "referrerId": { "type": "string", "maxLength": 128 },
+        "referrerName": { "type": "string", "maxLength": 120 },
+        "referrerNote": { "type": "string", "maxLength": 200 },
+        "commissionType": { "type": "string", "enum": ["none", "percent_sales", "percent_profit", "fixed"] },
+        "commissionValue": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "showReferrerOnPrint": { "type": "boolean" },
+        "items": { "type": "array", "description": "Bounded line items array (max 50 items)." },
+        "subtotal": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "taxPercent": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "grossProfit": { "type": "number" },
+        "netProfit": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "remainingAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["نقدی", "کارتخوان", "کارت‌به‌کارت", "چک", "نسیه", "ترکیبی"] },
+        "status": { "type": "string", "enum": ["تسویه‌شده", "پرداخت جزئی", "بدهکار"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "invoiceNumber",
+        "date",
+        "customerName",
+        "commissionType",
+        "commissionValue",
+        "commissionAmount",
+        "showReferrerOnPrint",
+        "items",
+        "subtotal",
+        "discountAmount",
+        "taxPercent",
+        "taxAmount",
+        "totalAmount",
+        "totalCost",
+        "grossProfit",
+        "netProfit",
+        "paidAmount",
+        "remainingAmount",
+        "paymentMethod",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Supplier purchase invoice with freight cost and stock updates.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 30 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "items": { "type": "array", "description": "Bounded line items array (max 50 items)." },
+        "subtotal": { "type": "number" },
+        "shippingCost": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "remainingAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["نقدی", "کارتخوان", "کارت‌به‌کارت", "چک", "نسیه", "ترکیبی"] },
+        "status": { "type": "string", "enum": ["تسویه‌شده", "پرداخت جزئی", "بدهکار"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "invoiceNumber",
+        "date",
+        "supplierName",
+        "items",
+        "subtotal",
+        "shippingCost",
+        "discountAmount",
+        "totalAmount",
+        "paidAmount",
+        "remainingAmount",
+        "paymentMethod",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Shop operating expense or settled referral commission payout.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "minLength": 8, "maxLength": 30 },
+        "paymentMethod": { "type": "string", "enum": ["نقدی", "کارتخوان", "کارت‌به‌کارت", "چک"] },
+        "relatedReferrerId": { "type": "string", "maxLength": 128 },
+        "isCommissionPayout": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "amount", "date", "paymentMethod", "isCommissionPayout", "createdAt", "updatedAt"]
+    },
+    "Cheque": {
+      "title": "Cheque",
+      "description": "Receivable or payable cheque record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["دریافتی", "پرداختی"] },
+        "chequeNumber": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "sayadId": { "type": "string", "maxLength": 30 },
+        "bankName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "partyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "dueDate": { "type": "string", "minLength": 8, "maxLength": 30 },
+        "status": { "type": "string", "enum": ["در جریان", "وصول‌شده", "برگشتی", "خرج‌شده"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "type", "chequeNumber", "bankName", "partyName", "amount", "dueDate", "status", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Financial settlement record for customers, suppliers, or referrers.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partyType": { "type": "string", "enum": ["customer", "supplier", "referrer"] },
+        "partyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "direction": { "type": "string", "enum": ["in", "out"] },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "minLength": 8, "maxLength": 30 },
+        "method": { "type": "string", "enum": ["نقدی", "کارتخوان", "کارت‌به‌کارت", "چک"] },
+        "relatedInvoiceId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "partyType", "partyId", "partyName", "direction", "amount", "date", "method", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/shops/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ShopSettings" },
+      "description": "Shop profile and initialization settings owned by userId."
+    },
+    "/shops/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Spare parts inventory owned by userId."
+    },
+    "/shops/{userId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer accounts and receivables owned by userId."
+    },
+    "/shops/{userId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Supplier accounts and payables owned by userId."
+    },
+    "/shops/{userId}/referrers/{referrerId}": {
+      "schema": { "$ref": "#/entities/Referrer" },
+      "description": "Mechanics and referral partners owned by userId."
+    },
+    "/shops/{userId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Sales invoices with referral attribution and profit snapshots."
+    },
+    "/shops/{userId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Purchase invoices from suppliers."
+    },
+    "/shops/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Operating expenses and commission payouts."
+    },
+    "/shops/{userId}/cheques/{chequeId}": {
+      "schema": { "$ref": "#/entities/Cheque" },
+      "description": "Receivable and payable cheques."
+    },
+    "/shops/{userId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Customer receipts, supplier payments, and referrer commission settlements."
+    }
+  }
+}

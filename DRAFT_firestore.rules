@@ -1,0 +1,493 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isNum(val, minVal) {
+      return (val is int || val is float) && val >= minVal;
+    }
+
+    function isAnyNum(val) {
+      return val is int || val is float;
+    }
+
+    function hasOwnerAndCreateTime(data, userId) {
+      return data.ownerId == userId
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function keepsImmutableAndUpdatesTime(data, prev) {
+      return data.ownerId == prev.ownerId
+        && data.createdAt == prev.createdAt
+        && data.updatedAt == request.time;
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidShopSettings(data, userId) {
+      return data.keys().hasAll(['ownerId', 'shopName', 'currency', 'defaultTaxPercent', 'seeded', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'shopName', 'managerName', 'phone', 'address',
+          'invoiceFooter', 'currency', 'defaultTaxPercent', 'seeded',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isStr(data.shopName, 1, 120)
+        && isOptStr(data, 'managerName', 100)
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'address', 300)
+        && isOptStr(data, 'invoiceFooter', 300)
+        && data.currency in ['تومان', 'ریال']
+        && isNum(data.defaultTaxPercent, 0) && data.defaultTaxPercent <= 100
+        && data.seeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data, userId) {
+      return data.keys().hasAll(['ownerId', 'code', 'name', 'category', 'unit', 'stock', 'minStock', 'avgBuyPrice', 'salePrice', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'name', 'category', 'brand', 'carModel',
+          'shelf', 'unit', 'stock', 'minStock', 'avgBuyPrice', 'salePrice',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isStr(data.code, 1, 50)
+        && isStr(data.name, 1, 150)
+        && isStr(data.category, 1, 60)
+        && isOptStr(data, 'brand', 80)
+        && isOptStr(data, 'carModel', 150)
+        && isOptStr(data, 'shelf', 40)
+        && isStr(data.unit, 1, 30)
+        && isNum(data.stock, 0)
+        && isNum(data.minStock, 0)
+        && isNum(data.avgBuyPrice, 0)
+        && isNum(data.salePrice, 0)
+        && isOptStr(data, 'notes', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'totalPurchased', 'balance', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'phone', 'carInfo', 'address',
+          'notes', 'totalPurchased', 'balance', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isStr(data.name, 1, 120)
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'carInfo', 120)
+        && isOptStr(data, 'address', 250)
+        && isOptStr(data, 'notes', 300)
+        && isNum(data.totalPurchased, 0)
+        && isAnyNum(data.balance)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupplier(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'totalSupplied', 'balance', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'contactName', 'phone', 'address',
+          'notes', 'totalSupplied', 'balance', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isStr(data.name, 1, 120)
+        && isOptStr(data, 'contactName', 100)
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'address', 250)
+        && isOptStr(data, 'notes', 300)
+        && isNum(data.totalSupplied, 0)
+        && isAnyNum(data.balance)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReferrer(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'role', 'commissionType', 'commissionValue',
+          'totalSalesAmount', 'totalSalesCount', 'totalCommission',
+          'paidCommission', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'role', 'phone', 'commissionType', 'commissionValue',
+          'notes', 'totalSalesAmount', 'totalSalesCount', 'totalCommission',
+          'paidCommission', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isStr(data.name, 1, 120)
+        && isStr(data.role, 1, 60)
+        && isOptStr(data, 'phone', 40)
+        && data.commissionType in ['percent_sales', 'percent_profit', 'fixed']
+        && isNum(data.commissionValue, 0)
+        && isOptStr(data, 'notes', 300)
+        && isNum(data.totalSalesAmount, 0)
+        && isNum(data.totalSalesCount, 0)
+        && isNum(data.totalCommission, 0)
+        && isNum(data.paidCommission, 0)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSale(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'invoiceNumber', 'date', 'customerName',
+          'commissionType', 'commissionValue', 'commissionAmount', 'showReferrerOnPrint',
+          'items', 'subtotal', 'discountAmount', 'taxPercent', 'taxAmount',
+          'totalAmount', 'totalCost', 'grossProfit', 'netProfit',
+          'paidAmount', 'remainingAmount', 'paymentMethod', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'invoiceNumber', 'date', 'customerId', 'customerName', 'customerPhone',
+          'referrerId', 'referrerName', 'referrerNote',
+          'commissionType', 'commissionValue', 'commissionAmount', 'showReferrerOnPrint',
+          'items', 'subtotal', 'discountAmount', 'taxPercent', 'taxAmount',
+          'totalAmount', 'totalCost', 'grossProfit', 'netProfit',
+          'paidAmount', 'remainingAmount', 'paymentMethod', 'status', 'notes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isStr(data.invoiceNumber, 1, 40)
+        && isStr(data.date, 8, 30)
+        && isOptStr(data, 'customerId', 128)
+        && isStr(data.customerName, 1, 120)
+        && isOptStr(data, 'customerPhone', 40)
+        && isOptStr(data, 'referrerId', 128)
+        && isOptStr(data, 'referrerName', 120)
+        && isOptStr(data, 'referrerNote', 200)
+        && data.commissionType in ['none', 'percent_sales', 'percent_profit', 'fixed']
+        && isNum(data.commissionValue, 0)
+        && isNum(data.commissionAmount, 0)
+        && data.showReferrerOnPrint is bool
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 50 && data.items[0] is map
+        && isNum(data.subtotal, 0)
+        && isNum(data.discountAmount, 0)
+        && isNum(data.taxPercent, 0) && data.taxPercent <= 100
+        && isNum(data.taxAmount, 0)
+        && isNum(data.totalAmount, 0)
+        && isNum(data.totalCost, 0)
+        && isAnyNum(data.grossProfit)
+        && isAnyNum(data.netProfit)
+        && isNum(data.paidAmount, 0)
+        && isNum(data.remainingAmount, 0)
+        && data.paymentMethod in ['نقدی', 'کارتخوان', 'کارت‌به‌کارت', 'چک', 'نسیه', 'ترکیبی']
+        && data.status in ['تسویه‌شده', 'پرداخت جزئی', 'بدهکار']
+        && isOptStr(data, 'notes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPurchase(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'invoiceNumber', 'date', 'supplierName',
+          'items', 'subtotal', 'shippingCost', 'discountAmount',
+          'totalAmount', 'paidAmount', 'remainingAmount', 'paymentMethod', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'invoiceNumber', 'date', 'supplierId', 'supplierName',
+          'items', 'subtotal', 'shippingCost', 'discountAmount',
+          'totalAmount', 'paidAmount', 'remainingAmount', 'paymentMethod', 'status',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isStr(data.invoiceNumber, 1, 40)
+        && isStr(data.date, 8, 30)
+        && isOptStr(data, 'supplierId', 128)
+        && isStr(data.supplierName, 1, 120)
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 50 && data.items[0] is map
+        && isNum(data.subtotal, 0)
+        && isNum(data.shippingCost, 0)
+        && isNum(data.discountAmount, 0)
+        && isNum(data.totalAmount, 0)
+        && isNum(data.paidAmount, 0)
+        && isNum(data.remainingAmount, 0)
+        && data.paymentMethod in ['نقدی', 'کارتخوان', 'کارت‌به‌کارت', 'چک', 'نسیه', 'ترکیبی']
+        && data.status in ['تسویه‌شده', 'پرداخت جزئی', 'بدهکار']
+        && isOptStr(data, 'notes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'category', 'amount', 'date',
+          'paymentMethod', 'isCommissionPayout', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'category', 'amount', 'date',
+          'paymentMethod', 'relatedReferrerId', 'isCommissionPayout',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isStr(data.title, 1, 150)
+        && isStr(data.category, 1, 60)
+        && isNum(data.amount, 0)
+        && isStr(data.date, 8, 30)
+        && data.paymentMethod in ['نقدی', 'کارتخوان', 'کارت‌به‌کارت', 'چک']
+        && isOptStr(data, 'relatedReferrerId', 128)
+        && data.isCommissionPayout is bool
+        && isOptStr(data, 'notes', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCheque(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'type', 'chequeNumber', 'bankName', 'partyName',
+          'amount', 'dueDate', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'type', 'chequeNumber', 'sayadId', 'bankName',
+          'partyName', 'amount', 'dueDate', 'status', 'notes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && data.type in ['دریافتی', 'پرداختی']
+        && isStr(data.chequeNumber, 1, 50)
+        && isOptStr(data, 'sayadId', 30)
+        && isStr(data.bankName, 1, 80)
+        && isStr(data.partyName, 1, 120)
+        && isNum(data.amount, 0)
+        && isStr(data.dueDate, 8, 30)
+        && data.status in ['در جریان', 'وصول‌شده', 'برگشتی', 'خرج‌شده']
+        && isOptStr(data, 'notes', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'partyType', 'partyId', 'partyName',
+          'direction', 'amount', 'date', 'method', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'partyType', 'partyId', 'partyName',
+          'direction', 'amount', 'date', 'method',
+          'relatedInvoiceId', 'notes', 'createdAt'
+        ])
+        && data.ownerId == userId
+        && data.partyType in ['customer', 'supplier', 'referrer']
+        && isValidId(data.partyId)
+        && isStr(data.partyName, 1, 120)
+        && data.direction in ['in', 'out']
+        && isNum(data.amount, 0)
+        && isStr(data.date, 8, 30)
+        && data.method in ['نقدی', 'کارتخوان', 'کارت‌به‌کارت', 'چک']
+        && isOptStr(data, 'relatedInvoiceId', 128)
+        && isOptStr(data, 'notes', 300)
+        && data.createdAt == request.time;
+    }
+
+    // ---- Scoped Tenant Collections ----
+    match /shops/{userId} {
+      allow read, write: if false;
+
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(settingId)
+          && isValidShopSettings(incoming(), userId)
+          && hasOwnerAndCreateTime(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(settingId)
+          && isValidShopSettings(incoming(), userId)
+          && keepsImmutableAndUpdatesTime(incoming(), existing())
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'shopName', 'managerName', 'phone', 'address', 'invoiceFooter',
+            'currency', 'defaultTaxPercent', 'seeded', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /products/{productId} {
+        allow get: if isOwner(userId) && isValidId(productId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(productId)
+          && isValidProduct(incoming(), userId)
+          && hasOwnerAndCreateTime(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(productId)
+          && isValidProduct(incoming(), userId)
+          && keepsImmutableAndUpdatesTime(incoming(), existing())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'avgBuyPrice', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'code', 'name', 'category', 'brand', 'carModel', 'shelf', 'unit',
+              'stock', 'minStock', 'avgBuyPrice', 'salePrice', 'notes', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(productId);
+      }
+
+      match /customers/{customerId} {
+        allow get: if isOwner(userId) && isValidId(customerId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(customerId)
+          && isValidCustomer(incoming(), userId)
+          && hasOwnerAndCreateTime(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(customerId)
+          && isValidCustomer(incoming(), userId)
+          && keepsImmutableAndUpdatesTime(incoming(), existing())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalPurchased', 'balance', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'phone', 'carInfo', 'address', 'notes', 'totalPurchased', 'balance', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(customerId);
+      }
+
+      match /suppliers/{supplierId} {
+        allow get: if isOwner(userId) && isValidId(supplierId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(supplierId)
+          && isValidSupplier(incoming(), userId)
+          && hasOwnerAndCreateTime(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(supplierId)
+          && isValidSupplier(incoming(), userId)
+          && keepsImmutableAndUpdatesTime(incoming(), existing())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalSupplied', 'balance', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'contactName', 'phone', 'address', 'notes', 'totalSupplied', 'balance', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(supplierId);
+      }
+
+      match /referrers/{referrerId} {
+        allow get: if isOwner(userId) && isValidId(referrerId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(referrerId)
+          && isValidReferrer(incoming(), userId)
+          && hasOwnerAndCreateTime(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(referrerId)
+          && isValidReferrer(incoming(), userId)
+          && keepsImmutableAndUpdatesTime(incoming(), existing())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'totalSalesAmount', 'totalSalesCount', 'totalCommission', 'updatedAt'
+            ])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['paidCommission', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'role', 'phone', 'commissionType', 'commissionValue', 'notes',
+              'totalSalesAmount', 'totalSalesCount', 'totalCommission', 'paidCommission', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(referrerId);
+      }
+
+      match /sales/{saleId} {
+        allow get: if isOwner(userId) && isValidId(saleId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(saleId)
+          && isValidSale(incoming(), userId)
+          && hasOwnerAndCreateTime(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(saleId)
+          && isValidSale(incoming(), userId)
+          && keepsImmutableAndUpdatesTime(incoming(), existing())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'remainingAmount', 'status', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['showReferrerOnPrint', 'notes', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(saleId);
+      }
+
+      match /purchases/{purchaseId} {
+        allow get: if isOwner(userId) && isValidId(purchaseId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(purchaseId)
+          && isValidPurchase(incoming(), userId)
+          && hasOwnerAndCreateTime(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(purchaseId)
+          && isValidPurchase(incoming(), userId)
+          && keepsImmutableAndUpdatesTime(incoming(), existing())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'remainingAmount', 'status', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(purchaseId);
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isOwner(userId) && isValidId(expenseId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(expenseId)
+          && isValidExpense(incoming(), userId)
+          && hasOwnerAndCreateTime(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(expenseId)
+          && isValidExpense(incoming(), userId)
+          && keepsImmutableAndUpdatesTime(incoming(), existing())
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'amount', 'date', 'paymentMethod', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(expenseId);
+      }
+
+      match /cheques/{chequeId} {
+        allow get: if isOwner(userId) && isValidId(chequeId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(chequeId)
+          && isValidCheque(incoming(), userId)
+          && hasOwnerAndCreateTime(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(chequeId)
+          && isValidCheque(incoming(), userId)
+          && keepsImmutableAndUpdatesTime(incoming(), existing())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'type', 'chequeNumber', 'sayadId', 'bankName', 'partyName',
+              'amount', 'dueDate', 'status', 'notes', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(chequeId);
+      }
+
+      match /payments/{paymentId} {
+        allow get: if isOwner(userId) && isValidId(paymentId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(paymentId)
+          && isValidPayment(incoming(), userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(paymentId);
+      }
+    }
+  }
+}
