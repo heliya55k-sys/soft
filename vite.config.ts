@@ -6,6 +6,7 @@ import path from 'path';
 import { defineConfig } from 'vite';
 
 export default defineConfig(() => {
+  const hmrEnabled = process.env.DISABLE_HMR !== 'true';
   return {
     plugins: [
       react(),
@@ -15,7 +16,7 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'Easy حساب — حسابداری لوازم یدکی خودرو',
+          name: 'Easy حساب',
           short_name: 'Easy حساب',
           description: 'نرم‌افزار حسابداری، انبارداری، فاکتور فروش با ردیابی معرف و گزارش سود و زیان فروشگاه لوازم یدکی خودرو',
           theme_color: '#0f172a',
@@ -71,7 +72,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: hmrEnabled,
           type: 'module',
         },
       }),
@@ -104,8 +105,8 @@ export default defineConfig(() => {
       },
     },
     server: {
-      hmr: process.env.DISABLE_HMR !== 'true',
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      hmr: hmrEnabled,
+      watch: hmrEnabled ? {} : null,
     },
   };
 });

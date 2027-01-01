@@ -2688,7 +2688,7 @@ class LoginDialog(QDialog):
     def __init__(self, db: Database) -> None:
         super().__init__()
         self.db = db
-        self.setWindowTitle("ورود به نرم‌افزار حسابداری Easy حساب")
+        self.setWindowTitle("Easy حساب")
         self.setFixedSize(440, 440)
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
 
@@ -2714,15 +2714,9 @@ class LoginDialog(QDialog):
         ib_lay.addWidget(ib_lbl)
         b_lay.addWidget(icon_box)
 
-        txt = QVBoxLayout()
-        txt.setSpacing(3)
         brand = QLabel("Easy حساب")
         brand.setStyleSheet("font-size: 22px; font-weight: 700; color: #ffffff; background: transparent;")
-        sub = QLabel("حسابداری و انبارداری لوازم یدکی خودرو")
-        sub.setStyleSheet("font-size: 12px; color: #94a3b8; background: transparent;")
-        txt.addWidget(brand)
-        txt.addWidget(sub)
-        b_lay.addLayout(txt)
+        b_lay.addWidget(brand)
         b_lay.addStretch()
         outer.addWidget(banner)
 
@@ -5166,7 +5160,7 @@ class MainWindow(QMainWindow):
         self.report_preset: str = "all"
         self.sales_from_iso: str | None = None
         self.sales_to_iso: str | None = None
-        self.setWindowTitle("Easy حساب — نرم‌افزار حسابداری لوازم یدکی خودرو")
+        self.setWindowTitle("Easy حساب")
         self.setMinimumSize(880, 540)
         fit_window_to_screen(self, 1360, 840, min_w=880, min_h=540)
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
@@ -5201,15 +5195,9 @@ class MainWindow(QMainWindow):
         ib_lbl.setStyleSheet("background: transparent; border: none;")
         ib_lay.addWidget(ib_lbl)
         bb_lay.addWidget(icon_box)
-        bt = QVBoxLayout()
-        bt.setSpacing(1)
         logo = QLabel("Easy حساب")
         logo.setStyleSheet("color: #ffffff; font-size: 17px; font-weight: 700; background: transparent;")
-        logo_sub = QLabel("حسابداری لوازم یدکی")
-        logo_sub.setStyleSheet("color: #94a3b8; font-size: 11px; background: transparent;")
-        bt.addWidget(logo)
-        bt.addWidget(logo_sub)
-        bb_lay.addLayout(bt)
+        bb_lay.addWidget(logo)
         bb_lay.addStretch()
         s_lay.addWidget(brand_box)
 

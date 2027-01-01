@@ -36,10 +36,7 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
         {/* Right Column: Local Login Form */}
         <div className="lg:col-span-6 p-8 lg:p-12 flex flex-col justify-between">
           <div>
-            <div className="text-2xl font-bold text-slate-900 tracking-tight mb-2">Easy حساب</div>
-            <p className="text-xs text-slate-500 mb-8">
-              سیستم جامع حسابداری و مدیریت فروشگاه لوازم یدکی خودرو
-            </p>
+            <div className="text-2xl font-bold text-slate-900 tracking-tight mb-6">Easy حساب</div>
 
             <h1 className="text-2xl font-bold text-slate-900 leading-snug mb-3 [text-wrap:balance]">
               ورود به پنل حسابداری فروشگاه
