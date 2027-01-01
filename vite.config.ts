@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'یدک‌سنج — حسابداری لوازم یدکی خودرو',
-          short_name: 'یدک‌سنج',
+          name: 'Easy حساب — حسابداری لوازم یدکی خودرو',
+          short_name: 'Easy حساب',
           description: 'نرم‌افزار حسابداری، انبارداری، فاکتور فروش با ردیابی معرف و گزارش سود و زیان فروشگاه لوازم یدکی خودرو',
           theme_color: '#0f172a',
           background_color: '#f8fafc',

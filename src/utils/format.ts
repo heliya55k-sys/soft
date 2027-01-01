@@ -277,7 +277,11 @@ export function exportToCSV(
   rows: (string | number | undefined | null)[][],
 ): void {
   const escape = (cell: string | number | undefined | null): string => {
-    const s = cell === null || cell === undefined ? '' : String(cell);
+    if (cell === null || cell === undefined) return '""';
+    let s = String(cell);
+    if (typeof cell !== 'number' && (/^[=+\-@\t\r]/.test(s) || /^[=+\-@]/.test(s.trimStart()))) {
+      s = `'${s}`;
+    }
     const safe = s.replace(/"/g, '""');
     return `"${safe}"`;
   };
@@ -322,9 +326,21 @@ export function commissionLabel(
   return `${formatMoney(value, currency)} ثابت`;
 }
 
-export function nextInvoiceNumber(prefix: string, existingCount: number): string {
+export function nextInvoiceNumber(prefix: string, existingNumbers: string[]): string {
   const year = jalaliDateFormatter.format(new Date()).slice(0, 4);
   const enYear = toEnglishDigits(year);
-  const seq = String(existingCount + 101).padStart(4, '0');
-  return `${prefix}-${enYear}-${seq}`;
+  const yearPrefix = `${prefix}-${enYear}-`;
+  let maxSeq = 100;
+  for (const num of existingNumbers) {
+    if (typeof num === 'string' && num.startsWith(yearPrefix)) {
+      const suffix = toEnglishDigits(num.slice(yearPrefix.length));
+      if (/^\d+$/.test(suffix)) {
+        const parsed = Number.parseInt(suffix, 10);
+        if (Number.isFinite(parsed) && parsed > maxSeq) {
+          maxSeq = parsed;
+        }
+      }
+    }
+  }
+  return `${yearPrefix}${String(maxSeq + 1).padStart(4, '0')}`;
 }

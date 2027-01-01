@@ -47,7 +47,7 @@ export function ReportsView({ currency, sales, expenses, referrers }: ReportsVie
   const [customEnd, setCustomEnd] = useState(todayISO());
 
   const fSales = useMemo(
-    () => sales.filter((s) => isDateInRange(s.date, preset, customStart, customEnd)),
+    () => sales.filter((s) => s.status !== 'مرجوعی' && isDateInRange(s.date, preset, customStart, customEnd)),
     [sales, preset, customStart, customEnd],
   );
   const fExpenses = useMemo(

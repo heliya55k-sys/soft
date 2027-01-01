@@ -1,4 +1,8 @@
-import type { Timestamp } from 'firebase/firestore';
+export type RecordTimestamp =
+  | string
+  | number
+  | Date
+  | { seconds: number; nanoseconds?: number };
 
 export type CurrencyUnit = 'تومان' | 'ریال';
 
@@ -12,7 +16,7 @@ export type PaymentMethod =
 
 export type SimplePaymentMethod = 'نقدی' | 'کارتخوان' | 'کارت‌به‌کارت' | 'چک';
 
-export type InvoiceStatus = 'تسویه‌شده' | 'پرداخت جزئی' | 'بدهکار';
+export type InvoiceStatus = 'تسویه‌شده' | 'پرداخت جزئی' | 'بدهکار' | 'مرجوعی';
 
 export type CommissionType = 'percent_sales' | 'percent_profit' | 'fixed';
 export type SaleCommissionType = 'none' | CommissionType;
@@ -45,8 +49,8 @@ export interface ShopSettings {
   currency: CurrencyUnit;
   defaultTaxPercent: number;
   seeded: boolean;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: RecordTimestamp;
+  updatedAt?: RecordTimestamp;
 }
 
 export interface Product {
@@ -65,8 +69,8 @@ export interface Product {
   avgBuyPrice: number;
   salePrice: number;
   notes?: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: RecordTimestamp;
+  updatedAt?: RecordTimestamp;
 }
 
 export interface Customer {
@@ -79,8 +83,8 @@ export interface Customer {
   notes?: string;
   totalPurchased: number;
   balance: number;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: RecordTimestamp;
+  updatedAt?: RecordTimestamp;
 }
 
 export interface Supplier {
@@ -93,8 +97,8 @@ export interface Supplier {
   notes?: string;
   totalSupplied: number;
   balance: number;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: RecordTimestamp;
+  updatedAt?: RecordTimestamp;
 }
 
 export interface Referrer {
@@ -110,8 +114,8 @@ export interface Referrer {
   totalSalesCount: number;
   totalCommission: number;
   paidCommission: number;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: RecordTimestamp;
+  updatedAt?: RecordTimestamp;
 }
 
 export interface SaleItem {
@@ -156,8 +160,8 @@ export interface Sale {
   paymentMethod: PaymentMethod;
   status: InvoiceStatus;
   notes?: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: RecordTimestamp;
+  updatedAt?: RecordTimestamp;
 }
 
 export interface PurchaseItem {
@@ -187,8 +191,8 @@ export interface Purchase {
   paymentMethod: PaymentMethod;
   status: InvoiceStatus;
   notes?: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: RecordTimestamp;
+  updatedAt?: RecordTimestamp;
 }
 
 export interface Expense {
@@ -202,8 +206,8 @@ export interface Expense {
   relatedReferrerId?: string;
   isCommissionPayout: boolean;
   notes?: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: RecordTimestamp;
+  updatedAt?: RecordTimestamp;
 }
 
 export interface Cheque {
@@ -218,8 +222,8 @@ export interface Cheque {
   dueDate: string; // YYYY-MM-DD
   status: ChequeStatus;
   notes?: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: RecordTimestamp;
+  updatedAt?: RecordTimestamp;
 }
 
 export interface Payment {
@@ -234,7 +238,7 @@ export interface Payment {
   method: SimplePaymentMethod;
   relatedInvoiceId?: string;
   notes?: string;
-  createdAt?: Timestamp;
+  createdAt?: RecordTimestamp;
 }
 
 export const PRODUCT_CATEGORIES = [

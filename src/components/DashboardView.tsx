@@ -71,9 +71,11 @@ export function DashboardView({
 
   const hasNoData = products.length === 0 && sales.length === 0 && expenses.length === 0;
 
+  const activeSales = useMemo(() => sales.filter((s) => s.status !== 'مرجوعی'), [sales]);
+
   const filteredSales = useMemo(
-    () => sales.filter((s) => isDateInRange(s.date, preset)),
-    [sales, preset],
+    () => activeSales.filter((s) => isDateInRange(s.date, preset)),
+    [activeSales, preset],
   );
   const filteredExpenses = useMemo(
     () => expenses.filter((e) => isDateInRange(e.date, preset) && !e.isCommissionPayout),
@@ -111,13 +113,39 @@ export function DashboardView({
   }, [filteredSales, filteredExpenses, customers, referrers]);
 
   const chartData = useMemo(() => {
-    const days = preset === 'week' ? 7 : preset === 'today' ? 1 : 14;
+    if (preset === 'year' || preset === 'all') {
+      const monthFormatter = new Intl.DateTimeFormat('fa-IR-u-ca-persian', { month: 'short', year: '2-digit' });
+      const now = new Date();
+      const map = new Map<string, { date: string; label: string; فروش: number; سود: number }>();
+      for (let i = 11; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        map.set(key, { date: key, label: monthFormatter.format(d), فروش: 0, سود: 0 });
+      }
+      for (const s of activeSales) {
+        const row = map.get((s.date || '').slice(0, 7));
+        if (row) {
+          row.فروش += s.totalAmount;
+          row.سود += s.netProfit;
+        }
+      }
+      for (const e of expenses) {
+        if (e.isCommissionPayout) continue;
+        const row = map.get((e.date || '').slice(0, 7));
+        if (row) {
+          row.سود -= e.amount;
+        }
+      }
+      return Array.from(map.values());
+    }
+
+    const days = preset === 'today' ? 1 : preset === 'week' ? 7 : 30;
     const map = new Map<string, { date: string; label: string; فروش: number; سود: number }>();
     for (let i = days - 1; i >= 0; i--) {
       const iso = offsetDaysISO(-i);
       map.set(iso, { date: iso, label: toJalaliShort(iso), فروش: 0, سود: 0 });
     }
-    for (const s of sales) {
+    for (const s of activeSales) {
       const row = map.get(s.date);
       if (row) {
         row.فروش += s.totalAmount;
@@ -132,7 +160,7 @@ export function DashboardView({
       }
     }
     return Array.from(map.values());
-  }, [sales, expenses, preset]);
+  }, [activeSales, expenses, preset]);
 
   const lowStockProducts = useMemo(
     () => products.filter((p) => p.stock <= p.minStock).sort((a, b) => a.stock - b.stock).slice(0, 6),
@@ -150,10 +178,10 @@ export function DashboardView({
 
   const recentSales = useMemo(
     () =>
-      [...sales]
+      [...activeSales]
         .sort((a, b) => b.date.localeCompare(a.date) || b.invoiceNumber.localeCompare(a.invoiceNumber))
         .slice(0, 6),
-    [sales],
+    [activeSales],
   );
 
   const handleSeed = async () => {
@@ -284,7 +312,14 @@ export function DashboardView({
             <div>
               <h2 className="text-sm font-bold text-slate-900">روند فروش و سود خالص</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                {preset === 'week' ? '۷ روز اخیر' : '۱۴ روز اخیر'} برحسب {currency}
+                {preset === 'today'
+                  ? 'امروز'
+                  : preset === 'week'
+                    ? '۷ روز اخیر'
+                    : preset === 'month'
+                      ? '۳۰ روز اخیر'
+                      : '۱۲ ماه اخیر'}{' '}
+                برحسب {currency}
               </p>
             </div>
             <button

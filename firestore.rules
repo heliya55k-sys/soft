@@ -84,12 +84,13 @@ service cloud.firestore {
     function isValidProduct(data, userId) {
       return data.keys().hasAll(['ownerId', 'code', 'name', 'category', 'unit', 'stock', 'minStock', 'avgBuyPrice', 'salePrice', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'ownerId', 'code', 'name', 'category', 'brand', 'carModel',
+          'ownerId', 'code', 'barcode', 'name', 'category', 'brand', 'carModel',
           'shelf', 'unit', 'stock', 'minStock', 'avgBuyPrice', 'salePrice',
           'notes', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == userId
         && isStr(data.code, 1, 50)
+        && isOptStr(data, 'barcode', 64)
         && isStr(data.name, 1, 150)
         && isStr(data.category, 1, 60)
         && isOptStr(data, 'brand', 80)
@@ -182,8 +183,8 @@ service cloud.firestore {
           'commissionType', 'commissionValue', 'commissionAmount', 'showReferrerOnPrint',
           'items', 'subtotal', 'discountAmount', 'taxPercent', 'taxAmount',
           'totalAmount', 'totalCost', 'grossProfit', 'netProfit',
-          'paidAmount', 'remainingAmount', 'paymentMethod', 'status', 'notes',
-          'createdAt', 'updatedAt'
+          'paidAmount', 'remainingAmount', 'paymentMethod', 'accountId', 'paymentDetails',
+          'returnedAmount', 'status', 'notes', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == userId
         && isStr(data.invoiceNumber, 1, 40)
@@ -210,7 +211,10 @@ service cloud.firestore {
         && isNum(data.paidAmount, 0)
         && isNum(data.remainingAmount, 0)
         && data.paymentMethod in ['نقدی', 'کارتخوان', 'کارت‌به‌کارت', 'چک', 'نسیه', 'ترکیبی']
-        && data.status in ['تسویه‌شده', 'پرداخت جزئی', 'بدهکار']
+        && isOptStr(data, 'accountId', 64)
+        && isOptStr(data, 'paymentDetails', 600)
+        && (!('returnedAmount' in data) || isNum(data.returnedAmount, 0))
+        && data.status in ['تسویه‌شده', 'پرداخت جزئی', 'بدهکار', 'مرجوعی']
         && isOptStr(data, 'notes', 400)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -226,8 +230,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'invoiceNumber', 'date', 'supplierId', 'supplierName',
           'items', 'subtotal', 'shippingCost', 'discountAmount',
-          'totalAmount', 'paidAmount', 'remainingAmount', 'paymentMethod', 'status',
-          'notes', 'createdAt', 'updatedAt'
+          'totalAmount', 'paidAmount', 'remainingAmount', 'paymentMethod',
+          'accountId', 'paymentDetails', 'status', 'notes', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == userId
         && isStr(data.invoiceNumber, 1, 40)
@@ -242,7 +246,9 @@ service cloud.firestore {
         && isNum(data.paidAmount, 0)
         && isNum(data.remainingAmount, 0)
         && data.paymentMethod in ['نقدی', 'کارتخوان', 'کارت‌به‌کارت', 'چک', 'نسیه', 'ترکیبی']
-        && data.status in ['تسویه‌شده', 'پرداخت جزئی', 'بدهکار']
+        && isOptStr(data, 'accountId', 64)
+        && isOptStr(data, 'paymentDetails', 600)
+        && data.status in ['تسویه‌شده', 'پرداخت جزئی', 'بدهکار', 'مرجوعی']
         && isOptStr(data, 'notes', 400)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -350,7 +356,7 @@ service cloud.firestore {
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'avgBuyPrice', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly([
-              'code', 'name', 'category', 'brand', 'carModel', 'shelf', 'unit',
+              'code', 'barcode', 'name', 'category', 'brand', 'carModel', 'shelf', 'unit',
               'stock', 'minStock', 'avgBuyPrice', 'salePrice', 'notes', 'updatedAt'
             ])
           );
@@ -426,9 +432,16 @@ service cloud.firestore {
         allow update: if isOwner(userId) && isValidId(saleId)
           && isValidSale(incoming(), userId)
           && keepsImmutableAndUpdatesTime(incoming(), existing())
+          && existing().status != 'مرجوعی'
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'remainingAmount', 'status', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['showReferrerOnPrint', 'notes', 'updatedAt'])
+            || (
+              incoming().status == 'مرجوعی'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'returnedAmount', 'paidAmount', 'remainingAmount', 'notes', 'updatedAt'
+              ])
+            )
           );
         allow delete: if isOwner(userId) && isValidId(saleId);
       }

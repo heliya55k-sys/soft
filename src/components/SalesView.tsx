@@ -170,6 +170,7 @@ export function SalesView({
             <option value="تسویه‌شده">تسویه‌شده</option>
             <option value="پرداخت جزئی">پرداخت جزئی</option>
             <option value="بدهکار">بدهکار</option>
+            <option value="مرجوعی">مرجوعی</option>
           </select>
         </div>
       </div>
@@ -224,7 +225,17 @@ export function SalesView({
                       {formatMoney(s.netProfit)}
                     </td>
                     <td className="py-3 px-3 text-xs whitespace-nowrap">
-                      <div className={s.status === 'تسویه‌شده' ? 'text-emerald-700 font-medium' : s.status === 'پرداخت جزئی' ? 'text-amber-700 font-medium' : 'text-red-700 font-medium'}>
+                      <div
+                        className={
+                          s.status === 'تسویه‌شده'
+                            ? 'text-emerald-700 font-medium'
+                            : s.status === 'پرداخت جزئی'
+                              ? 'text-amber-700 font-medium'
+                              : s.status === 'مرجوعی'
+                                ? 'text-slate-500 font-medium'
+                                : 'text-red-700 font-medium'
+                        }
+                      >
                         {s.status}
                       </div>
                       {s.remainingAmount > 0 && (

@@ -26,6 +26,7 @@
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "code": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "barcode": { "type": "string", "maxLength": 64 },
         "name": { "type": "string", "minLength": 1, "maxLength": 150 },
         "category": { "type": "string", "minLength": 1, "maxLength": 60 },
         "brand": { "type": "string", "maxLength": 80 },
@@ -141,7 +142,10 @@
         "paidAmount": { "type": "number" },
         "remainingAmount": { "type": "number" },
         "paymentMethod": { "type": "string", "enum": ["نقدی", "کارتخوان", "کارت‌به‌کارت", "چک", "نسیه", "ترکیبی"] },
-        "status": { "type": "string", "enum": ["تسویه‌شده", "پرداخت جزئی", "بدهکار"] },
+        "accountId": { "type": "string", "maxLength": 64 },
+        "paymentDetails": { "type": "string", "maxLength": 600 },
+        "returnedAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["تسویه‌شده", "پرداخت جزئی", "بدهکار", "مرجوعی"] },
         "notes": { "type": "string", "maxLength": 400 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -190,7 +194,9 @@
         "paidAmount": { "type": "number" },
         "remainingAmount": { "type": "number" },
         "paymentMethod": { "type": "string", "enum": ["نقدی", "کارتخوان", "کارت‌به‌کارت", "چک", "نسیه", "ترکیبی"] },
-        "status": { "type": "string", "enum": ["تسویه‌شده", "پرداخت جزئی", "بدهکار"] },
+        "accountId": { "type": "string", "maxLength": 64 },
+        "paymentDetails": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["تسویه‌شده", "پرداخت جزئی", "بدهکار", "مرجوعی"] },
         "notes": { "type": "string", "maxLength": 400 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

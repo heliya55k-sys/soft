@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-یدک‌سنج — نرم‌افزار حسابداری دسکتاپ فروشگاه لوازم یدکی خودرو
+Easy حساب (EasyHesab) — نرم‌افزار حسابداری دسکتاپ فروشگاه لوازم یدکی خودرو
 PySide6 (Native Persian RTL) + SQLite Offline Database
 Default login: admin / 1234 (changeable inside Settings)
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import html
 import json
 import os
 import secrets
@@ -79,7 +80,23 @@ def app_data_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
-DB_PATH = app_data_dir() / "yadaksanj.db"
+def resolve_db_path() -> Path:
+    base = app_data_dir()
+    new_db = base / "easyhesab.db"
+    old_db = base / "yadaksanj.db"
+    if not new_db.exists() and old_db.exists():
+        try:
+            shutil.copy2(str(old_db), str(new_db))
+        except OSError:
+            return old_db
+    return new_db
+
+
+def esc_html(val: Any) -> str:
+    return html.escape("" if val is None else str(val), quote=True)
+
+
+DB_PATH = resolve_db_path()
 
 
 def fmt_money(val: float | int, currency: str = "") -> str:
@@ -397,6 +414,7 @@ class Database:
         self.path = path
         self.conn = sqlite3.connect(str(path))
         self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA busy_timeout = 5000;")
         self.conn.execute("PRAGMA foreign_keys = ON;")
         self.init_schema()
 
@@ -704,6 +722,27 @@ class Database:
         r = self.conn.execute("SELECT id FROM accounts ORDER BY is_default DESC, id ASC LIMIT 1").fetchone()
         return int(r["id"]) if r else None
 
+    def next_doc_number(self, table: str, col: str, prefix: str) -> str:
+        allowed = {
+            ("sales", "invoice_number"),
+            ("purchases", "invoice_number"),
+            ("quotes", "quote_number"),
+        }
+        if (table, col) not in allowed:
+            raise ValueError(f"Unsupported doc sequence target: {table}.{col}")
+        year_prefix = f"{prefix}-{jalali_year_now()}-"
+        rows = self.conn.execute(
+            f"SELECT {col} FROM {table} WHERE {col} LIKE ?",
+            (f"{year_prefix}%",),
+        ).fetchall()
+        max_seq = 100
+        for row in rows:
+            val = str(row[0] or "")
+            tail = val[len(year_prefix):]
+            if tail.isdigit():
+                max_seq = max(max_seq, int(tail))
+        return f"{year_prefix}{max_seq + 1:04d}"
+
     def record_treasury(
         self,
         account_id: int | None,
@@ -872,14 +911,27 @@ class Database:
                 ("برق‌کار علی اکبری", "برق‌کار خودرو", "09364443322", "fixed", 100000, 1550000, 1, 100000, 100000),
             ],
         )
+        acc_rows = self.list_accounts()
+        cash_acc = next((a for a in acc_rows if "نقد" in (a["account_type"] or "")), None)
+        pos_acc = next((a for a in acc_rows if "کارتخوان" in (a["account_type"] or "")), None)
+        cash_id = int(cash_acc["id"]) if cash_acc else self.default_account_id()
+        pos_id = int(pos_acc["id"]) if pos_acc else cash_id
+
+        split_demo_parts = []
+        if cash_id:
+            split_demo_parts.append({"method": "نقدی", "account_id": cash_id, "amount": 2070000})
+        if pos_id:
+            split_demo_parts.append({"method": "کارتخوان", "account_id": pos_id, "amount": 3000000})
+        split_demo_json = json.dumps({"parts": split_demo_parts}, ensure_ascii=False) if split_demo_parts else ""
+
         cur.execute(
             """INSERT INTO sales (invoice_number, sale_date, customer_id, customer_name, customer_phone,
                 referrer_id, referrer_name, commission_type, commission_value, commission_amount,
                 subtotal, discount_amount, tax_percent, tax_amount, total_amount, total_cost,
-                gross_profit, net_profit, paid_amount, remaining_amount, payment_method, status)
+                gross_profit, net_profit, paid_amount, remaining_amount, payment_method, status, account_id, payment_details)
                VALUES (?, ?, 1, 'آقای مهدی کریمی', '09123456781', 1, 'استاد رضا محمدی', 'percent_sales', 5, 328500,
-                6570000, 0, 0, 0, 6570000, 5250000, 1320000, 991500, 5070000, 1500000, 'ترکیبی', 'پرداخت جزئی')""",
-            ("F-1405-0101", d10),
+                6570000, 0, 0, 0, 6570000, 5250000, 1320000, 991500, 5070000, 1500000, 'ترکیبی', 'پرداخت جزئی', ?, ?)""",
+            ("F-1405-0101", d10, pos_id or cash_id, split_demo_json),
         )
         sid1 = cur.lastrowid
         cur.executemany(
@@ -890,13 +942,18 @@ class Database:
                 (sid1, 2, "TB-206", "کیت تسمه تایم پژو ۲۰۶ تیپ ۵ / دنا", "ست", 1, 1450000, 1920000, 1920000, 470000),
             ],
         )
+        if cash_id:
+            self.record_treasury(cash_id, d10, "ورود", "فروش کالا", 2070000, "sale", sid1, "فاکتور F-1405-0101 (نقدی) — آقای مهدی کریمی")
+        if pos_id:
+            self.record_treasury(pos_id, d10, "ورود", "فروش کالا", 3000000, "sale", sid1, "فاکتور F-1405-0101 (کارتخوان) — آقای مهدی کریمی")
+
         cur.execute(
             """INSERT INTO sales (invoice_number, sale_date, customer_id, customer_name,
                 referrer_id, referrer_name, commission_type, commission_value, commission_amount,
-                subtotal, total_amount, total_cost, gross_profit, net_profit, paid_amount, remaining_amount, payment_method, status)
+                subtotal, total_amount, total_cost, gross_profit, net_profit, paid_amount, remaining_amount, payment_method, status, account_id)
                VALUES (?, ?, NULL, 'مشتری حضوری', 3, 'برق‌کار علی اکبری', 'fixed', 100000, 100000,
-                1550000, 1550000, 1180000, 370000, 270000, 1550000, 0, 'نقدی', 'تسویه‌شده')""",
-            ("F-1405-0102", today),
+                1550000, 1550000, 1180000, 370000, 270000, 1550000, 0, 'نقدی', 'تسویه‌شده', ?)""",
+            ("F-1405-0102", today, cash_id),
         )
         sid2 = cur.lastrowid
         cur.execute(
@@ -904,20 +961,30 @@ class Database:
                VALUES (?, 4, 'SP-NGK', 'شمع خودرو سوزنی ایریدیوم', 'دست', 1, 1180000, 1550000, 0, 1550000, 370000)""",
             (sid2,),
         )
-        cur.executemany(
-            "INSERT INTO expenses (title, category, amount, expense_date, payment_method, is_commission_payout) VALUES (?, ?, ?, ?, ?, ?)",
-            [
-                ("قبض برق و اینترنت مغازه", "آب، برق، گاز و تلفن", 420000, d5, "کارت‌به‌کارت", 0),
-                ("پیک موتوری ارسال قطعه", "حمل‌ونقل و پیک", 185000, d2, "نقدی", 0),
-                ("پرداخت پورسانت معرف: استاد رضا محمدی", "پورسانت معرف", 200000, d5, "نقدی", 1),
-            ],
-        )
+        if cash_id:
+            self.record_treasury(cash_id, today, "ورود", "فروش کالا", 1550000, "sale", sid2, "فاکتور F-1405-0102 — مشتری حضوری")
+
+        demo_expenses = [
+            ("قبض برق و اینترنت مغازه", "آب، برق، گاز و تلفن", 420000, d5, "کارت‌به‌کارت", cash_id, None, 0),
+            ("پیک موتوری ارسال قطعه", "حمل‌ونقل و پیک", 185000, d2, "نقدی", cash_id, None, 0),
+            ("پرداخت پورسانت معرف: استاد رضا محمدی", "پورسانت معرف", 200000, d5, "نقدی", cash_id, 1, 1),
+        ]
+        for etitle, ecat, eamt, edate, emeth, eacc, eref, ecomm in demo_expenses:
+            cur.execute(
+                """INSERT INTO expenses (title, category, amount, expense_date, payment_method, account_id, related_referrer_id, is_commission_payout)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (etitle, ecat, eamt, edate, emeth, eacc, eref, ecomm),
+            )
+            eid_demo = cur.lastrowid
+            if eacc:
+                self.record_treasury(eacc, edate, "خروج", ecat, eamt, "expense", eid_demo, etitle)
+
         cur.execute(
-            """INSERT INTO cheques (cheque_type, cheque_number, sayad_id, bank_name, party_name, amount, due_date, status)
-               VALUES ('دریافتی', '482910', '1002345678901234', 'بانک ملت', 'آقای مهدی کریمی', 1500000, ?, 'در جریان')""",
-            ((date.today() + timedelta(days=5)).isoformat(),),
+            """INSERT INTO cheques (cheque_type, cheque_number, sayad_id, bank_name, party_name, amount, due_date, status, account_id)
+               VALUES ('دریافتی', '482910', '1002345678901234', 'بانک ملت', 'آقای مهدی کریمی', 1500000, ?, 'در جریان', ?)""",
+            ((date.today() + timedelta(days=5)).isoformat(), cash_id),
         )
-        cur.execute("UPDATE settings SET shop_name = 'یدک‌سنج — لوازم یدکی مرکزی', seeded = 1 WHERE id = 1")
+        cur.execute("UPDATE settings SET shop_name = 'Easy حساب — لوازم یدکی مرکزی', seeded = 1 WHERE id = 1")
         self.conn.commit()
 
 
@@ -933,7 +1000,7 @@ def _write_png_rgba(path: Path, width: int, height: int, rgba: bytes) -> None:
 
 def _ensure_ui_assets() -> tuple[str, str]:
     """Generate crisp chevron-down and white checkmark PNGs without external files."""
-    base = Path(tempfile.gettempdir()) / "yadaksanj_ui"
+    base = Path(tempfile.gettempdir()) / "easyhesab_ui"
     base.mkdir(parents=True, exist_ok=True)
     chev_path = base / "chevron_down.png"
     chk_path = base / "check_white.png"
@@ -2040,6 +2107,12 @@ def make_empty_state(
     if btn_text and on_click:
         b = QPushButton(btn_text)
         style_button(b, "primary", min_h=38)
+        b.setStyleSheet(
+            "QPushButton { background-color: #1d4ed8; color: #ffffff; border: 1px solid #1d4ed8; "
+            "border-radius: 8px; padding: 8px 18px; font-size: 13px; font-weight: 600; }"
+            "QPushButton:hover { background-color: #1e40af; border-color: #1e40af; color: #ffffff; }"
+            "QPushButton:pressed { background-color: #1e3a8a; border-color: #1e3a8a; color: #ffffff; }"
+        )
         b.clicked.connect(lambda _checked=False, fn=on_click: fn())
         b_row = QHBoxLayout()
         b_row.addStretch()
@@ -2083,7 +2156,10 @@ def setup_searchable_combo(combo: QComboBox, placeholder: str = "") -> QComplete
     popup = comp.popup()
     if popup:
         popup.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        popup.setMinimumWidth(600)
+        screen = QApplication.primaryScreen()
+        avail_w = screen.availableGeometry().width() if screen else 1280
+        popup_min_w = min(560, max(280, int(avail_w * 0.42)))
+        popup.setMinimumWidth(popup_min_w)
         popup.setWordWrap(True)
         popup.setUniformItemSizes(False)
         popup.setStyleSheet(
@@ -2343,7 +2419,7 @@ def _build_excel_styles_xml() -> str:
 
 
 def _build_worksheet_xml(sheet: dict[str, Any], is_first: bool = False) -> str:
-    title = sheet.get("title", "گزارش یدک‌سنج")
+    title = sheet.get("title", "گزارش Easy حساب")
     subtitle = sheet.get("subtitle", f"تاریخ صدور: {today_jalali()}")
     headers: list[str] = sheet.get("headers", [])
     rows: list[list[Any]] = sheet.get("rows", [])
@@ -2555,7 +2631,22 @@ def export_excel_workbook(parent: QWidget, default_name: str, sheets: list[dict[
         return
     if not path.lower().endswith(".xlsx"):
         path += ".xlsx"
-    write_styled_xlsx(path, sheets)
+    try:
+        write_styled_xlsx(path, sheets)
+    except PermissionError:
+        QMessageBox.warning(
+            parent,
+            "خطای دسترسی به فایل",
+            "امکان ذخیره فایل اکسل وجود ندارد. اگر فایل با همین نام در برنامه Excel باز است، ابتدا آن را ببندید و دوباره تلاش کنید.",
+        )
+        return
+    except OSError as exc:
+        QMessageBox.warning(
+            parent,
+            "خطا در ذخیره فایل",
+            f"ذخیره فایل اکسل با خطا مواجه شد:\n{exc}",
+        )
+        return
     QMessageBox.information(
         parent,
         "موفق",
@@ -2568,7 +2659,7 @@ def export_table_csv(
     default_name: str,
     headers: list[str],
     rows: list[list[Any]],
-    title: str = "گزارش یدک‌سنج",
+    title: str = "گزارش Easy حساب",
     subtitle: str = "",
     money_cols: set[int] | None = None,
     center_cols: set[int] | None = None,
@@ -2597,7 +2688,7 @@ class LoginDialog(QDialog):
     def __init__(self, db: Database) -> None:
         super().__init__()
         self.db = db
-        self.setWindowTitle("ورود به نرم‌افزار حسابداری یدک‌سنج")
+        self.setWindowTitle("ورود به نرم‌افزار حسابداری Easy حساب")
         self.setFixedSize(440, 440)
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
 
@@ -2625,7 +2716,7 @@ class LoginDialog(QDialog):
 
         txt = QVBoxLayout()
         txt.setSpacing(3)
-        brand = QLabel("یدک‌سنج")
+        brand = QLabel("Easy حساب")
         brand.setStyleSheet("font-size: 22px; font-weight: 700; color: #ffffff; background: transparent;")
         sub = QLabel("حسابداری و انبارداری لوازم یدکی خودرو")
         sub.setStyleSheet("font-size: 12px; color: #94a3b8; background: transparent;")
@@ -3299,15 +3390,23 @@ class SaleDialog(QDialog):
         summary_box = QFrame()
         summary_box.setObjectName("SummaryBox")
         sum_lay = QVBoxLayout(summary_box)
-        sum_lay.setContentsMargins(16, 12, 16, 12)
+        sum_lay.setContentsMargins(16, 10, 16, 10)
         sum_lay.setSpacing(4)
         self.summary_lbl = QLabel("")
+        self.summary_lbl.setWordWrap(True)
         self.summary_lbl.setStyleSheet("font-size: 13px; font-weight: 700; color: #0f172a; border: none; background: transparent;")
         self.summary_words_lbl = QLabel("")
+        self.summary_words_lbl.setWordWrap(True)
         self.summary_words_lbl.setStyleSheet("font-size: 12px; color: #1d4ed8; font-weight: 600; border: none; background: transparent;")
         sum_lay.addWidget(self.summary_lbl)
         sum_lay.addWidget(self.summary_words_lbl)
-        lay.addWidget(summary_box)
+        sum_dock = QWidget()
+        sum_dock.setObjectName("DialogBody")
+        sum_dock_lay = QVBoxLayout(sum_dock)
+        sum_dock_lay.setContentsMargins(24, 8, 24, 8)
+        sum_dock_lay.setSpacing(0)
+        sum_dock_lay.addWidget(summary_box)
+        outer.addWidget(sum_dock)
 
         footer = QFrame()
         footer.setObjectName("DialogFooter")
@@ -3732,8 +3831,7 @@ class SaleDialog(QDialog):
         invoice_notes = self.notes_edit.text().strip()
 
         if self.is_quote:
-            count = self.db.conn.execute("SELECT COUNT(*) FROM quotes").fetchone()[0]
-            q_no = f"Q-{jalali_year_now()}-{count + 101:04d}"
+            q_no = self.db.next_doc_number("quotes", "quote_number", "Q")
             cur.execute(
                 """INSERT INTO quotes (quote_number, quote_date, customer_id, customer_name, customer_phone,
                     subtotal, discount_amount, tax_percent, tax_amount, total_amount, status, notes)
@@ -3757,6 +3855,22 @@ class SaleDialog(QDialog):
             QMessageBox.warning(self, "فیلد ضروری", "لطفاً روش پرداخت را انتخاب کنید.")
             self.method_combo.setFocus()
             return
+
+        # Re-check live inventory from database immediately before committing
+        for l in self.lines:
+            pr_chk = cur.execute("SELECT name, unit, stock FROM products WHERE id = ?", (l["product_id"],)).fetchone()
+            if not pr_chk:
+                QMessageBox.warning(self, "کالا یافت نشد", f"قطعه «{l['name']}» دیگر در انبار وجود ندارد و احتمالاً حذف شده است.")
+                return
+            live_stk = float(pr_chk["stock"] or 0)
+            if float(l["quantity"]) > live_stk + 1e-6:
+                QMessageBox.warning(
+                    self,
+                    "کمبود موجودی لحظه‌ای",
+                    f"موجودی لحظه‌ای «{pr_chk['name']}» در انبار {live_stk:g} {pr_chk['unit']} است و برای فروش {l['quantity']:g} {pr_chk['unit']} کافی نیست.",
+                )
+                return
+
         split_parts: list[dict[str, Any]] = []
         pay_details_json = ""
         if method == "ترکیبی":
@@ -3795,8 +3909,7 @@ class SaleDialog(QDialog):
         ref_id = ref["id"] if isinstance(ref, dict) else None
         ref_name = ref["name"] if isinstance(ref, dict) else ""
 
-        count = self.db.conn.execute("SELECT COUNT(*) FROM sales").fetchone()[0]
-        inv_no = f"F-{jalali_year_now()}-{count + 101:04d}"
+        inv_no = self.db.next_doc_number("sales", "invoice_number", "F")
 
         cur.execute(
             """INSERT INTO sales (invoice_number, sale_date, customer_id, customer_name, customer_phone,
@@ -4096,13 +4209,22 @@ class PurchaseDialog(QDialog):
         sum_box.setObjectName("SummaryBox")
         sb_lay = QVBoxLayout(sum_box)
         sb_lay.setContentsMargins(16, 10, 16, 10)
+        sb_lay.setSpacing(4)
         self.sum_lbl = QLabel("")
+        self.sum_lbl.setWordWrap(True)
         self.sum_lbl.setStyleSheet("font-size: 13px; font-weight: 700; color: #0f172a; background: transparent; border: none;")
         self.sum_words = QLabel("")
+        self.sum_words.setWordWrap(True)
         self.sum_words.setStyleSheet("font-size: 12px; font-weight: 600; color: #1d4ed8; background: transparent; border: none;")
         sb_lay.addWidget(self.sum_lbl)
         sb_lay.addWidget(self.sum_words)
-        lay.addWidget(sum_box)
+        sum_dock = QWidget()
+        sum_dock.setObjectName("DialogBody")
+        sum_dock_lay = QVBoxLayout(sum_dock)
+        sum_dock_lay.setContentsMargins(24, 8, 24, 8)
+        sum_dock_lay.setSpacing(0)
+        sum_dock_lay.addWidget(sum_box)
+        outer.addWidget(sum_dock)
 
         footer = QFrame()
         footer.setObjectName("DialogFooter")
@@ -4354,7 +4476,7 @@ class PurchaseDialog(QDialog):
                 return
 
         p_date = self.date_edit.iso_date()
-        inv = f"P-{jalali_year_now()}-{self.db.conn.execute('SELECT COUNT(*) FROM purchases').fetchone()[0] + 101:04d}"
+        inv = self.db.next_doc_number("purchases", "invoice_number", "P")
         cur = self.db.conn.cursor()
         cur.execute(
             """INSERT INTO purchases (invoice_number, purchase_date, supplier_id, supplier_name, subtotal, shipping_cost,
@@ -4764,6 +4886,20 @@ class PaymentDialog(DialogShell):
         direction = "دریافت" if is_cust else "پرداخت"
         tbl = "customers" if is_cust else "suppliers"
 
+        bal_row = self.db.conn.execute(f"SELECT balance FROM {tbl} WHERE id = ?", (pid,)).fetchone()
+        live_bal = float(bal_row["balance"]) if bal_row else 0.0
+        if amt > live_bal + 0.5:
+            ans = QMessageBox.question(
+                self,
+                "هشدار اضافه‌پرداخت",
+                f"مبلغ واردشده ({fmt_money(amt, self.cur_name)}) بیشتر از مانده فعلی حساب «{pname}» ({fmt_money(live_bal, self.cur_name)}) است.\n"
+                "مانده حساب شخص پس از ثبت روی صفر بسته می‌شود. آیا از ثبت این سند مطمئن هستید؟",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+
         self.db.conn.execute(
             """INSERT INTO payments (party_type, party_id, party_name, direction, amount, payment_date, method, account_id, notes)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -5030,7 +5166,7 @@ class MainWindow(QMainWindow):
         self.report_preset: str = "all"
         self.sales_from_iso: str | None = None
         self.sales_to_iso: str | None = None
-        self.setWindowTitle("یدک‌سنج — نرم‌افزار حسابداری لوازم یدکی خودرو")
+        self.setWindowTitle("Easy حساب — نرم‌افزار حسابداری لوازم یدکی خودرو")
         self.setMinimumSize(880, 540)
         fit_window_to_screen(self, 1360, 840, min_w=880, min_h=540)
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
@@ -5067,7 +5203,7 @@ class MainWindow(QMainWindow):
         bb_lay.addWidget(icon_box)
         bt = QVBoxLayout()
         bt.setSpacing(1)
-        logo = QLabel("یدک‌سنج")
+        logo = QLabel("Easy حساب")
         logo.setStyleSheet("color: #ffffff; font-size: 17px; font-weight: 700; background: transparent;")
         logo_sub = QLabel("حسابداری لوازم یدکی")
         logo_sub.setStyleSheet("color: #94a3b8; font-size: 11px; background: transparent;")
@@ -5276,9 +5412,17 @@ class MainWindow(QMainWindow):
 
     # ---- 0. DASHBOARD ----
     def build_dashboard(self, page: QWidget) -> None:
-        lay = self.clear_layout(page)
+        outer = self.clear_layout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        container = QWidget()
+        container.setObjectName("TransparentWrap")
+        lay = QVBoxLayout(container)
+        lay.setContentsMargins(24, 20, 24, 24)
+        lay.setSpacing(16)
+
         cur = self.currency()
         sales = self.db.conn.execute("SELECT * FROM sales ORDER BY sale_date DESC, id DESC").fetchall()
+        active_sales = [r for r in sales if r["status"] != "مرجوعی"]
         exps = self.db.conn.execute("SELECT * FROM expenses WHERE is_commission_payout = 0").fetchall()
         custs = self.db.conn.execute("SELECT * FROM customers").fetchall()
         sups = self.db.conn.execute("SELECT * FROM suppliers").fetchall()
@@ -5292,9 +5436,9 @@ class MainWindow(QMainWindow):
         ).fetchone()
         sup_debt = sum(max(0.0, float(s["balance"])) for s in sups)
 
-        net_sales = sum(r["total_amount"] for r in sales)
-        gross = sum(r["gross_profit"] for r in sales)
-        comm = sum(r["commission_amount"] for r in sales)
+        net_sales = sum(r["total_amount"] for r in active_sales)
+        gross = sum(r["gross_profit"] for r in active_sales)
+        comm = sum(r["commission_amount"] for r in active_sales)
         op_exp = sum(r["amount"] for r in exps)
         net_profit = gross - op_exp - comm
         receivables = sum(max(0.0, float(r["balance"])) for r in custs)
@@ -5317,7 +5461,7 @@ class MainWindow(QMainWindow):
 
         cards = QGridLayout()
         cards.setSpacing(14)
-        cards.addWidget(make_card("فروش خالص کل", fmt_money(net_sales, cur), f"{len(sales)} فاکتور فروش"), 0, 0)
+        cards.addWidget(make_card("فروش خالص کل", fmt_money(net_sales, cur), f"{len(active_sales)} فاکتور فروش"), 0, 0)
         cards.addWidget(
             make_card(
                 "سود خالص واقعی" if net_profit >= 0 else "زیان خالص",
@@ -5402,6 +5546,7 @@ class MainWindow(QMainWindow):
             t_low = QTableWidget(len(low), 3)
             t_low.setHorizontalHeaderLabels(["نام قطعه", "کد فنی", "موجودی / حداقل"])
             style_table(t_low)
+            t_low.setMinimumHeight(240)
             configure_table_columns(t_low, stretch_cols=[0], resize_cols=[1, 2])
             for i, p in enumerate(low):
                 t_low.setItem(i, 0, QTableWidgetItem(p["name"]))
@@ -5414,7 +5559,7 @@ class MainWindow(QMainWindow):
             low_lay.addWidget(make_empty_state("کمبود موجودی وجود ندارد", "تمامی قطعات انبار بالای حداقل هشدار هستند."), 1)
         split.addWidget(low_panel, 1)
 
-        recent = sales[:8]
+        recent = active_sales[:8]
         rec_panel, rec_lay = make_panel(
             "آخرین فاکتورهای فروش",
             f"نمایش {len(recent)} فاکتور اخیر",
@@ -5425,6 +5570,7 @@ class MainWindow(QMainWindow):
             t_recent = QTableWidget(len(recent), 4)
             t_recent.setHorizontalHeaderLabels(["شماره فاکتور", "تاریخ", "مشتری", "جمع کل"])
             style_table(t_recent)
+            t_recent.setMinimumHeight(240)
             configure_table_columns(t_recent, stretch_cols=[2], resize_cols=[0, 1, 3])
             t_recent.setToolTip("برای مشاهده جزئیات فاکتور روی ردیف دابل‌کلیک کنید")
             for i, r in enumerate(recent):
@@ -5453,6 +5599,7 @@ class MainWindow(QMainWindow):
             rec_lay.addWidget(make_empty_state("هنوز فاکتوری ثبت نشده", "با فشردن دکمه فاکتور جدید یا کلید F2 اولین فروش را ثبت کنید.", "ثبت فاکتور جدید", self.open_new_sale), 1)
         split.addWidget(rec_panel, 1)
         lay.addLayout(split, 1)
+        outer.addWidget(wrap_scroll(container))
 
     # ---- 1. SALES & QUOTES ----
     def build_sales(self, page: QWidget) -> None:
@@ -5699,51 +5846,52 @@ class MainWindow(QMainWindow):
         items = self.db.conn.execute("SELECT * FROM sale_items WHERE sale_id = ?", (sale_id,)).fetchall()
         st = self.db.settings()
         cur = st["currency"]
+        safe_cur = esc_html(cur)
         is_ret = s["status"] == "مرجوعی"
         rows_html = "".join(
             f"<tr>"
             f"<td style='text-align:center'>{i+1}</td>"
-            f"<td><b>{it['name']}</b></td>"
-            f"<td style='font-family:monospace;color:#475569'>{it['code']}</td>"
-            f"<td style='text-align:center'>{it['quantity']:g} {it['unit']}</td>"
-            f"<td style='text-align:left'>{fmt_money(it['sale_price'])}</td>"
-            f"<td style='text-align:left;font-weight:bold'>{fmt_money(it['line_total'])}</td>"
+            f"<td><b>{esc_html(it['name'])}</b></td>"
+            f"<td style='font-family:monospace;color:#475569'>{esc_html(it['code'])}</td>"
+            f"<td style='text-align:center'>{it['quantity']:g} {esc_html(it['unit'])}</td>"
+            f"<td style='text-align:left'>{esc_html(fmt_money(it['sale_price']))}</td>"
+            f"<td style='text-align:left;font-weight:bold'>{esc_html(fmt_money(it['line_total']))}</td>"
             f"</tr>"
             for i, it in enumerate(items)
         )
         ref_html = (
-            f"<div><span class='lbl'>معرف:</span> <b>{s['referrer_name']}</b></div>"
+            f"<div><span class='lbl'>معرف:</span> <b>{esc_html(s['referrer_name'])}</b></div>"
             if s["show_referrer_on_print"] and s["referrer_name"]
             else ""
         )
         disc_row = (
-            f"<div class='sum-line disc'><span>تخفیف:</span><span>−{fmt_money(s['discount_amount'], cur)}</span></div>"
+            f"<div class='sum-line disc'><span>تخفیف:</span><span>−{esc_html(fmt_money(s['discount_amount'], cur))}</span></div>"
             if s["discount_amount"] > 0
             else ""
         )
         tax_row = (
-            f"<div class='sum-line'><span>مالیات / ارزش افزوده ({s['tax_percent']:g}%):</span><span>+{fmt_money(s['tax_amount'], cur)}</span></div>"
+            f"<div class='sum-line'><span>مالیات / ارزش افزوده ({s['tax_percent']:g}%):</span><span>+{esc_html(fmt_money(s['tax_amount'], cur))}</span></div>"
             if (s["tax_amount"] or 0) > 0
             else ""
         )
         rem_row = (
-            f"<div class='sum-line debt'><span>مانده بدهی:</span><span>{fmt_money(s['remaining_amount'], cur)}</span></div>"
+            f"<div class='sum-line debt'><span>مانده بدهی:</span><span>{esc_html(fmt_money(s['remaining_amount'], cur))}</span></div>"
             if s["remaining_amount"] > 0
             else ""
         )
         split_txt = format_payment_details_text(s["payment_details"] if "payment_details" in s.keys() else "", cur)
-        split_meta_html = f"<div><span class='lbl'>تفکیک پرداخت:</span> <b>{split_txt}</b></div>" if split_txt else ""
+        split_meta_html = f"<div><span class='lbl'>تفکیک پرداخت:</span> <b>{esc_html(split_txt)}</b></div>" if split_txt else ""
         raw_notes = str(s["notes"] or "").strip()
-        safe_notes = raw_notes.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        safe_notes = esc_html(raw_notes)
         notes_meta_html = f"<div style='width:100%'><span class='lbl'>توضیحات فاکتور:</span> <b>{safe_notes}</b></div>" if safe_notes else ""
         display_total = s["returned_amount"] if is_ret else s["total_amount"]
-        words_total = number_to_persian_words(display_total)
+        words_total = esc_html(number_to_persian_words(display_total))
         doc_label = "فاکتور فروش (مرجوع‌شده)" if is_ret else "فاکتور فروش"
-        html = f"""<!doctype html>
+        html_doc = f"""<!doctype html>
 <html lang='fa' dir='rtl'>
 <head>
 <meta charset='utf-8'>
-<title>فاکتور {s['invoice_number']}</title>
+<title>فاکتور {esc_html(s['invoice_number'])}</title>
 <style>
   @page {{ size: A4; margin: 14mm; }}
   body {{ font-family: Tahoma, 'Vazirmatn', sans-serif; margin: 0; padding: 24px; color: #0f172a; background: #fff; }}
@@ -5777,21 +5925,21 @@ class MainWindow(QMainWindow):
   <div class='sheet'>
     <div class='hdr'>
       <div>
-        <h1>{st['shop_name']}</h1>
-        <div class='sub'>تلفن: {st['phone'] or '—'} &nbsp;|&nbsp; آدرس: {st['address'] or '—'}</div>
+        <h1>{esc_html(st['shop_name'])}</h1>
+        <div class='sub'>تلفن: {esc_html(st['phone'] or '—')} &nbsp;|&nbsp; آدرس: {esc_html(st['address'] or '—')}</div>
       </div>
       <div class='inv-badge'>
-        <div><b>{doc_label}</b></div>
-        <div>شماره: {s['invoice_number']}</div>
-        <div>تاریخ: {to_jalali(s['sale_date'])}</div>
+        <div><b>{esc_html(doc_label)}</b></div>
+        <div>شماره: {esc_html(s['invoice_number'])}</div>
+        <div>تاریخ: {esc_html(to_jalali(s['sale_date']))}</div>
       </div>
     </div>
     <div class='body'>
       <div class='meta'>
-        <div><span class='lbl'>خریدار:</span> <b>{s['customer_name']}</b></div>
-        <div><span class='lbl'>تلفن:</span> {s['customer_phone'] or '—'}</div>
+        <div><span class='lbl'>خریدار:</span> <b>{esc_html(s['customer_name'])}</b></div>
+        <div><span class='lbl'>تلفن:</span> {esc_html(s['customer_phone'] or '—')}</div>
         {ref_html}
-        <div><span class='lbl'>روش پرداخت:</span> <b>{s['payment_method']}</b></div>
+        <div><span class='lbl'>روش پرداخت:</span> <b>{esc_html(s['payment_method'])}</b></div>
         {split_meta_html}
         {notes_meta_html}
       </div>
@@ -5802,8 +5950,8 @@ class MainWindow(QMainWindow):
             <th>شرح قطعه</th>
             <th style='width:95px'>کد فنی</th>
             <th style='width:90px;text-align:center'>تعداد</th>
-            <th style='width:120px;text-align:left'>قیمت واحد ({cur})</th>
-            <th style='width:130px;text-align:left'>مبلغ کل ({cur})</th>
+            <th style='width:120px;text-align:left'>قیمت واحد ({safe_cur})</th>
+            <th style='width:130px;text-align:left'>مبلغ کل ({safe_cur})</th>
           </tr>
         </thead>
         <tbody>{rows_html}</tbody>
@@ -5811,14 +5959,14 @@ class MainWindow(QMainWindow):
       <div class='totals'>
         <div class='words-box'>
           <div>مبلغ {'مرجوعی' if is_ret else 'قابل پرداخت'} به حروف:</div>
-          <div><b>{words_total} {cur}</b></div>
+          <div><b>{words_total} {safe_cur}</b></div>
         </div>
         <div class='sum-box'>
-          <div class='sum-line'><span>جمع کل اقلام:</span><span>{fmt_money(s['subtotal'], cur)}</span></div>
+          <div class='sum-line'><span>جمع کل اقلام:</span><span>{esc_html(fmt_money(s['subtotal'], cur))}</span></div>
           {disc_row}
           {tax_row}
-          <div class='sum-line grand'><span>{'مبلغ مرجوعی' if is_ret else 'قابل پرداخت'}:</span><span>{fmt_money(display_total, cur)}</span></div>
-          {'' if is_ret else f"<div class='sum-line' style='color:#059669'><span>پرداخت‌شده:</span><span>{fmt_money(s['paid_amount'], cur)}</span></div>"}
+          <div class='sum-line grand'><span>{'مبلغ مرجوعی' if is_ret else 'قابل پرداخت'}:</span><span>{esc_html(fmt_money(display_total, cur))}</span></div>
+          {'' if is_ret else f"<div class='sum-line' style='color:#059669'><span>پرداخت‌شده:</span><span>{esc_html(fmt_money(s['paid_amount'], cur))}</span></div>"}
           {'' if is_ret else rem_row}
         </div>
       </div>
@@ -5826,13 +5974,13 @@ class MainWindow(QMainWindow):
         <div>امضاء و مهر فروشنده</div>
         <div>امضاء خریدار</div>
       </div>
-      <div class='footer'>{st['invoice_footer']}</div>
+      <div class='footer'>{esc_html(st['invoice_footer'])}</div>
     </div>
   </div>
 </body>
 </html>"""
-        tmp = Path(tempfile.gettempdir()) / f"yadaksanj_invoice_{s['invoice_number']}.html"
-        tmp.write_text(html, encoding="utf-8")
+        tmp = Path(tempfile.gettempdir()) / f"easyhesab_invoice_{s['invoice_number']}.html"
+        tmp.write_text(html_doc, encoding="utf-8")
         webbrowser.open(tmp.as_uri())
 
     def print_quote_html(self, quote_id: int) -> None:
@@ -5842,34 +5990,35 @@ class MainWindow(QMainWindow):
         items = self.db.conn.execute("SELECT * FROM quote_items WHERE quote_id = ?", (quote_id,)).fetchall()
         st = self.db.settings()
         cur = st["currency"]
+        safe_cur = esc_html(cur)
         rows_html = "".join(
             f"<tr>"
             f"<td style='text-align:center'>{i+1}</td>"
-            f"<td><b>{it['name']}</b></td>"
-            f"<td style='font-family:monospace;color:#475569'>{it['code']}</td>"
-            f"<td style='text-align:center'>{it['quantity']:g} {it['unit']}</td>"
-            f"<td style='text-align:left'>{fmt_money(it['sale_price'])}</td>"
-            f"<td style='text-align:left;font-weight:bold'>{fmt_money(it['line_total'])}</td>"
+            f"<td><b>{esc_html(it['name'])}</b></td>"
+            f"<td style='font-family:monospace;color:#475569'>{esc_html(it['code'])}</td>"
+            f"<td style='text-align:center'>{it['quantity']:g} {esc_html(it['unit'])}</td>"
+            f"<td style='text-align:left'>{esc_html(fmt_money(it['sale_price']))}</td>"
+            f"<td style='text-align:left;font-weight:bold'>{esc_html(fmt_money(it['line_total']))}</td>"
             f"</tr>"
             for i, it in enumerate(items)
         )
         disc_row = (
-            f"<div class='sum-line' style='color:#b91c1c'><span>تخفیف:</span><span>−{fmt_money(qr['discount_amount'], cur)}</span></div>"
+            f"<div class='sum-line' style='color:#b91c1c'><span>تخفیف:</span><span>−{esc_html(fmt_money(qr['discount_amount'], cur))}</span></div>"
             if qr["discount_amount"] > 0
             else ""
         )
         tax_row = (
-            f"<div class='sum-line'><span>مالیات ({qr['tax_percent']:g}%):</span><span>+{fmt_money(qr['tax_amount'], cur)}</span></div>"
+            f"<div class='sum-line'><span>مالیات ({qr['tax_percent']:g}%):</span><span>+{esc_html(fmt_money(qr['tax_amount'], cur))}</span></div>"
             if qr["tax_amount"] > 0
             else ""
         )
         raw_qnotes = str(qr["notes"] or "").strip()
-        safe_qnotes = raw_qnotes.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        safe_qnotes = esc_html(raw_qnotes)
         qnotes_html = f"<div style='width:100%;margin-top:6px'><span style='color:#64748b'>توضیحات:</span> <b>{safe_qnotes}</b></div>" if safe_qnotes else ""
-        words_total = number_to_persian_words(qr["total_amount"])
-        html = f"""<!doctype html>
+        words_total = esc_html(number_to_persian_words(qr["total_amount"]))
+        html_doc = f"""<!doctype html>
 <html lang='fa' dir='rtl'>
-<head><meta charset='utf-8'><title>پیش‌فاکتور {qr['quote_number']}</title>
+<head><meta charset='utf-8'><title>پیش‌فاکتور {esc_html(qr['quote_number'])}</title>
 <style>
   @page {{ size: A4; margin: 14mm; }}
   body {{ font-family: Tahoma, 'Vazirmatn', sans-serif; margin: 0; padding: 24px; color: #0f172a; }}
@@ -5893,39 +6042,66 @@ class MainWindow(QMainWindow):
 <body onload='window.print()'>
   <div class='sheet'>
     <div class='hdr'>
-      <div><h1>{st['shop_name']}</h1><div class='sub'>تلفن: {st['phone'] or '—'} | آدرس: {st['address'] or '—'}</div></div>
-      <div class='badge'><div><b>پیش‌فاکتور فروش</b></div><div>شماره: {qr['quote_number']}</div><div>تاریخ: {to_jalali(qr['quote_date'])}</div></div>
+      <div><h1>{esc_html(st['shop_name'])}</h1><div class='sub'>تلفن: {esc_html(st['phone'] or '—')} | آدرس: {esc_html(st['address'] or '—')}</div></div>
+      <div class='badge'><div><b>پیش‌فاکتور فروش</b></div><div>شماره: {esc_html(qr['quote_number'])}</div><div>تاریخ: {esc_html(to_jalali(qr['quote_date']))}</div></div>
     </div>
     <div class='body'>
-      <div class='meta' style='flex-wrap:wrap'><div>خریدار: <b>{qr['customer_name']}</b></div><div>تلفن: {qr['customer_phone'] or '—'}</div><div>اعتبار: تا ۳ روز پس از صدور</div>{qnotes_html}</div>
-      <table><thead><tr><th style='width:38px;text-align:center'>#</th><th>شرح قطعه</th><th style='width:95px'>کد فنی</th><th style='width:90px;text-align:center'>تعداد</th><th style='width:120px;text-align:left'>قیمت واحد ({cur})</th><th style='width:130px;text-align:left'>مبلغ کل ({cur})</th></tr></thead><tbody>{rows_html}</tbody></table>
+      <div class='meta' style='flex-wrap:wrap'><div>خریدار: <b>{esc_html(qr['customer_name'])}</b></div><div>تلفن: {esc_html(qr['customer_phone'] or '—')}</div><div>اعتبار: تا ۳ روز پس از صدور</div>{qnotes_html}</div>
+      <table><thead><tr><th style='width:38px;text-align:center'>#</th><th>شرح قطعه</th><th style='width:95px'>کد فنی</th><th style='width:90px;text-align:center'>تعداد</th><th style='width:120px;text-align:left'>قیمت واحد ({safe_cur})</th><th style='width:130px;text-align:left'>مبلغ کل ({safe_cur})</th></tr></thead><tbody>{rows_html}</tbody></table>
       <div class='totals'>
-        <div class='words'>جمع کل پیش‌فاکتور به حروف:<br><b style='color:#0f766e'>{words_total} {cur}</b></div>
+        <div class='words'>جمع کل پیش‌فاکتور به حروف:<br><b style='color:#0f766e'>{words_total} {safe_cur}</b></div>
         <div class='sum-box'>
-          <div class='sum-line'><span>جمع کل اقلام:</span><span>{fmt_money(qr['subtotal'], cur)}</span></div>
+          <div class='sum-line'><span>جمع کل اقلام:</span><span>{esc_html(fmt_money(qr['subtotal'], cur))}</span></div>
           {disc_row}{tax_row}
-          <div class='sum-line grand'><span>مبلغ کل پیش‌فاکتور:</span><span>{fmt_money(qr['total_amount'], cur)}</span></div>
+          <div class='sum-line grand'><span>مبلغ کل پیش‌فاکتور:</span><span>{esc_html(fmt_money(qr['total_amount'], cur))}</span></div>
         </div>
       </div>
       <div class='note'>این برگه صرفاً پیش‌فاکتور است و تا زمان تبدیل به فاکتور نهایی، کالایی از انبار کسر نمی‌گردد.</div>
     </div>
   </div>
 </body></html>"""
-        tmp = Path(tempfile.gettempdir()) / f"yadaksanj_quote_{qr['quote_number']}.html"
-        tmp.write_text(html, encoding="utf-8")
+        tmp = Path(tempfile.gettempdir()) / f"easyhesab_quote_{qr['quote_number']}.html"
+        tmp.write_text(html_doc, encoding="utf-8")
         webbrowser.open(tmp.as_uri())
+
+    def _sale_reversal_warnings(self, s: sqlite3.Row) -> list[str]:
+        cur = self.currency()
+        warnings: list[str] = []
+        if s["customer_id"] and float(s["remaining_amount"] or 0) > 0:
+            crow = self.db.conn.execute("SELECT name, balance FROM customers WHERE id = ?", (s["customer_id"],)).fetchone()
+            if crow and float(crow["balance"] or 0) < float(s["remaining_amount"]) - 0.5:
+                warnings.append(
+                    f"مانده بدهی فعلی «{crow['name']}» ({fmt_money(crow['balance'], cur)}) کمتر از مانده این فاکتور ({fmt_money(s['remaining_amount'], cur)}) است؛ احتمالاً بخشی از بدهی قبلاً با سند دریافت تسویه شده است."
+                )
+        if s["referrer_id"] and float(s["commission_amount"] or 0) > 0:
+            rrow = self.db.conn.execute(
+                "SELECT name, total_commission, paid_commission FROM referrers WHERE id = ?",
+                (s["referrer_id"],),
+            ).fetchone()
+            if rrow:
+                new_tot_comm = max(0.0, float(rrow["total_commission"] or 0) - float(s["commission_amount"] or 0))
+                if float(rrow["paid_commission"] or 0) > new_tot_comm + 0.5:
+                    warnings.append(
+                        f"پورسانت پرداخت‌شده به معرف «{rrow['name']}» ({fmt_money(rrow['paid_commission'], cur)}) از کل پورسانت جدید پس از کسر این فاکتور ({fmt_money(new_tot_comm, cur)}) بیشتر می‌شود."
+                    )
+        return warnings
 
     def return_sale(self, sale_id: int) -> None:
         s = self.db.conn.execute("SELECT * FROM sales WHERE id = ?", (sale_id,)).fetchone()
         if not s or s["status"] == "مرجوعی":
             return
         cur = self.currency()
+        warn_list = self._sale_reversal_warnings(s)
+        warn_txt = ("\n\n⚠ هشدار حسابداری:\n• " + "\n• ".join(warn_list)) if warn_list else ""
         if (
             QMessageBox.question(
                 self,
                 "مرجوعی فاکتور فروش",
                 f"آیا از ثبت مرجوعی کامل فاکتور {s['invoice_number']} به مبلغ {fmt_money(s['total_amount'], cur)} مطمئن هستید؟\n\n"
-                "اقلام به انبار برمی‌گردند، کاردکس کالا ثبت می‌شود و مبلغ دریافتی از حساب صندوق/بانک کسر (و مانده بدهی مشتری اصلاح) خواهد شد.",
+                "اقلام به انبار برمی‌گردند، کاردکس کالا ثبت می‌شود و مبلغ دریافتی از حساب صندوق/بانک کسر (و مانده بدهی مشتری اصلاح) خواهد شد."
+                f"{warn_txt}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No if warn_list else QMessageBox.StandardButton.Yes,
             )
             != QMessageBox.StandardButton.Yes
         ):
@@ -6071,10 +6247,9 @@ class MainWindow(QMainWindow):
             rem = max(0.0, total - paid)
             acc_id = acc_c.currentData() if paid > 0 else None
 
-        status = "تسویه‌شده" if rem <= 0.5 else ("پرداخت جزئی" if paid > 0 else "نسیه")
+        status = invoice_status(total, paid)
         today_iso = date.today().isoformat()
-        cnt = self.db.conn.execute("SELECT COUNT(*) FROM sales").fetchone()[0] + 101
-        inv = f"F-{jalali_year_now()}-{cnt:04d}"
+        inv = self.db.next_doc_number("sales", "invoice_number", "F")
         total_cost = sum(float(it["buy_price"]) * float(it["quantity"]) for it in items)
         after_disc = float(qr["subtotal"]) - float(qr["discount_amount"])
         gross_profit = after_disc - total_cost
@@ -6106,7 +6281,7 @@ class MainWindow(QMainWindow):
                 pr = self.db.conn.execute("SELECT stock FROM products WHERE id = ?", (it["product_id"],)).fetchone()
                 if pr:
                     before = float(pr["stock"])
-                    after = before - float(it["quantity"])
+                    after = max(0.0, before - float(it["quantity"]))
                     self.db.conn.execute("UPDATE products SET stock = ? WHERE id = ?", (after, it["product_id"]))
                     self.db.record_stock_move(
                         it["product_id"], today_iso, "خروج فروش", -float(it["quantity"]), before, after, inv, f"فروش (تبدیل از {qr['quote_number']})"
@@ -6137,10 +6312,21 @@ class MainWindow(QMainWindow):
         self.rebuild_page(self.stack.currentIndex())
 
     def delete_sale(self, sale_id: int) -> None:
-        if QMessageBox.question(self, "حذف فاکتور", "آیا از حذف فاکتور و اصلاح موجودی انبار و صندوق مطمئن هستید؟") != QMessageBox.StandardButton.Yes:
-            return
         s = self.db.conn.execute("SELECT * FROM sales WHERE id = ?", (sale_id,)).fetchone()
         if not s:
+            return
+        warn_list = self._sale_reversal_warnings(s) if s["status"] != "مرجوعی" else []
+        warn_txt = ("\n\n⚠ هشدار حسابداری:\n• " + "\n• ".join(warn_list)) if warn_list else ""
+        if (
+            QMessageBox.question(
+                self,
+                "حذف فاکتور",
+                f"آیا از حذف فاکتور {s['invoice_number']} و اصلاح موجودی انبار و صندوق مطمئن هستید؟{warn_txt}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No if warn_list else QMessageBox.StandardButton.Yes,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         items = self.db.conn.execute("SELECT * FROM sale_items WHERE sale_id = ?", (sale_id,)).fetchall()
         today_iso = date.today().isoformat()
@@ -6187,18 +6373,78 @@ class MainWindow(QMainWindow):
     # ---- REFERRER SETTLEMENT HELPER (CALLED FROM P&L REPORT) ----
 
     def settle_referrer(self, ref: dict[str, Any], owed: float) -> None:
-        if QMessageBox.question(self, "تسویه پورسانت", f"مبلغ {fmt_money(owed, self.currency())} به «{ref['name']}» پرداخت و ثبت شود؟") != QMessageBox.StandardButton.Yes:
+        cur = self.currency()
+        dlg = DialogShell(
+            f"تسویه پورسانت معرف: {ref['name']}",
+            f"مانده طلب پورسانت فعلی: {fmt_money(owed, cur)}",
+            parent=self,
+            width=520,
+            ok_text="ثبت پرداخت پورسانت",
+        )
+        amt_in = MoneyInput(cur, initial=owed)
+        dt_e = JalaliDateEdit(date.today().isoformat())
+        meth_c = QComboBox()
+        populate_method_combo(meth_c, OUTGOING_SIMPLE_METHODS)
+        acc_c = QComboBox()
+        populate_account_combo(
+            acc_c,
+            self.db.list_accounts(),
+            allow_empty=True,
+            exclude_pos=True,
+            default_to_first_real=False,
+        )
+        note_e = QLineEdit()
+        note_e.setPlaceholderText("شماره پیگیری / توضیحات پرداخت (اختیاری)")
+
+        dlg.add_field(f"مبلغ پرداختی ({cur}) *", amt_in)
+        dlg.add_two_col(("تاریخ پرداخت (شمسی)", dt_e), ("روش پرداخت *", meth_c))
+        dlg.add_field("برداشت از کارت / حساب بانکی یا صندوق", acc_c)
+        dlg.add_field("یادداشت / شماره پیگیری", note_e)
+
+        def on_confirm() -> None:
+            amt_val = float(amt_in.value())
+            if amt_val <= 0:
+                QMessageBox.warning(dlg, "خطا", "مبلغ پرداختی باید بزرگ‌تر از صفر باشد.")
+                return
+            if not meth_c.currentData():
+                QMessageBox.warning(dlg, "فیلد ضروری", "لطفاً روش پرداخت را انتخاب کنید.")
+                meth_c.setFocus()
+                return
+            if amt_val > owed + 0.5:
+                ans = QMessageBox.question(
+                    dlg,
+                    "هشدار اضافه‌پرداخت پورسانت",
+                    f"مبلغ واردشده ({fmt_money(amt_val, cur)}) بیشتر از مانده طلب پورسانت «{ref['name']}» ({fmt_money(owed, cur)}) است.\nآیا ثبت شود؟",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if ans != QMessageBox.StandardButton.Yes:
+                    return
+            dlg.accept()
+
+        dlg.ok_btn.clicked.connect(on_confirm)
+        dlg.finalize_height()
+        if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        acc_id = self.db.default_account_id()
-        today_iso = date.today().isoformat()
-        self.db.conn.execute("UPDATE referrers SET paid_commission = paid_commission + ? WHERE id = ?", (owed, ref["id"]))
+
+        amt_val = float(amt_in.value())
+        p_date = dt_e.iso_date()
+        meth_val = str(meth_c.currentData())
+        acc_id = acc_c.currentData()
+        note_txt = note_e.text().strip()
+        exp_title = f"پرداخت پورسانت معرف: {ref['name']}"
+
+        self.db.conn.execute("UPDATE referrers SET paid_commission = paid_commission + ? WHERE id = ?", (amt_val, ref["id"]))
         c_cur = self.db.conn.execute(
-            "INSERT INTO expenses (title, category, amount, expense_date, payment_method, account_id, related_referrer_id, is_commission_payout) VALUES (?, 'پورسانت معرف', ?, ?, 'کارت‌به‌کارت', ?, ?, 1)",
-            (f"پرداخت پورسانت معرف: {ref['name']}", owed, today_iso, acc_id, ref["id"]),
+            """INSERT INTO expenses (title, category, amount, expense_date, payment_method, account_id, related_referrer_id, is_commission_payout, notes)
+               VALUES (?, 'پورسانت معرف', ?, ?, ?, ?, ?, 1, ?)""",
+            (exp_title, amt_val, p_date, meth_val, acc_id, ref["id"], note_txt),
         )
-        self.db.record_treasury(
-            acc_id, today_iso, "خروج", "پورسانت معرف", owed, "expense", c_cur.lastrowid, f"تسویه پورسانت {ref['name']}"
-        )
+        if acc_id:
+            desc = f"تسویه پورسانت {ref['name']}" + (f" — {note_txt}" if note_txt else "")
+            self.db.record_treasury(
+                acc_id, p_date, "خروج", "پورسانت معرف", amt_val, "expense", c_cur.lastrowid, desc
+            )
         self.db.conn.commit()
         self.rebuild_page(self.stack.currentIndex())
 
@@ -6386,7 +6632,7 @@ class MainWindow(QMainWindow):
             "ویرایش قطعه" if product else "افزودن قطعه جدید",
             "مشخصات فنی، موجودی و قیمت‌های خرید و فروش قطعه را وارد کنید",
             parent=self,
-            width=640,
+            width=660,
             ok_text="ذخیره تغییرات" if product else "ثبت قطعه",
         )
         barcode_e = QLineEdit((product.get("barcode") if product else prefill_barcode) or "")
@@ -6399,8 +6645,17 @@ class MainWindow(QMainWindow):
         cat.addItems(PRODUCT_CATEGORIES)
         if product and product.get("category") in PRODUCT_CATEGORIES:
             cat.setCurrentText(product["category"])
+        brand = QLineEdit((product.get("brand") if product else "") or "")
+        brand.setPlaceholderText("مثال: تکستار / عظام / سرکان")
         car = QLineEdit((product.get("car_model") if product else "") or "")
         car.setPlaceholderText("مثال: پژو ۲۰۶ / پراید")
+        unit_c = QComboBox()
+        unit_c.setEditable(True)
+        unit_c.addItems(["عدد", "دست", "ست", "جفت", "لیتر", "متر", "کیلوگرم"])
+        cur_unit = (product.get("unit") if product else "") or "عدد"
+        if unit_c.findText(cur_unit) < 0:
+            unit_c.addItem(cur_unit)
+        unit_c.setCurrentText(cur_unit)
         shelf = QLineEdit((product.get("shelf") if product else "") or "")
         shelf.setPlaceholderText("مثال: A2")
         cur = self.currency()
@@ -6408,16 +6663,38 @@ class MainWindow(QMainWindow):
         min_s = QtyInput(float(product["min_stock"]) if product else 3, allow_decimal=True)
         buy = MoneyInput(cur, initial=float(product["avg_buy_price"]) if product else 0)
         sale = MoneyInput(cur, initial=float(product["sale_price"]) if product else 0)
+        notes_e = QLineEdit((product.get("notes") if product else "") or "")
+        notes_e.setPlaceholderText("توضیحات فنی یا یادداشت قفسه (اختیاری)")
 
         barcode_e.returnPressed.connect(lambda: name.setFocus() if code.text().strip() else code.setFocus())
 
         dlg.add_two_col(("بارکد (اسکن)", barcode_e), ("کد فنی *", code))
         dlg.add_field("نام قطعه *", name)
-        dlg.add_two_col(("دسته‌بندی", cat), ("خودروی سازگار", car))
+        dlg.add_two_col(("دسته‌بندی", cat), ("برند / سازنده", brand))
+        dlg.add_two_col(("خودروی سازگار", car), ("واحد شمارش", unit_c))
         dlg.add_two_col(("شماره قفسه", shelf), ("موجودی فعلی", stock))
         dlg.add_field("حداقل هشدار موجودی", min_s)
         dlg.add_two_col((f"قیمت خرید ({cur})", buy), (f"قیمت فروش ({cur})", sale))
-        dlg.ok_btn.clicked.connect(dlg.accept)
+        dlg.add_field("توضیحات", notes_e)
+
+        def on_prod_confirm() -> None:
+            if not name.text().strip():
+                QMessageBox.warning(dlg, "فیلد ضروری", "لطفاً نام قطعه را وارد کنید.")
+                name.setFocus()
+                return
+            if sale.value() > 0 and buy.value() > 0 and sale.value() < buy.value():
+                ans = QMessageBox.question(
+                    dlg,
+                    "هشدار قیمت فروش",
+                    f"قیمت فروش ({fmt_money(sale.value(), cur)}) کمتر از قیمت خرید ({fmt_money(buy.value(), cur)}) است.\nآیا با همین قیمت ذخیره شود؟",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if ans != QMessageBox.StandardButton.Yes:
+                    return
+            dlg.accept()
+
+        dlg.ok_btn.clicked.connect(on_prod_confirm)
         dlg.finalize_height()
 
         if prefill_barcode and not product:
@@ -6427,15 +6704,19 @@ class MainWindow(QMainWindow):
         if dlg.exec() == QDialog.DialogCode.Accepted and name.text().strip():
             clean_bc = normalize_barcode(barcode_e.text())
             clean_code = code.text().strip() or clean_bc or "SKU"
+            clean_unit = unit_c.currentText().strip() or "عدد"
             new_stk = stock.value()
             today_iso = date.today().isoformat()
             if product:
                 old_stk = float(product["stock"])
                 self.db.conn.execute(
-                    """UPDATE products SET code=?, barcode=?, name=?, category=?, car_model=?, shelf=?,
-                       stock=?, min_stock=?, avg_buy_price=?, sale_price=? WHERE id=?""",
-                    (clean_code, clean_bc, name.text().strip(), cat.currentText(), car.text().strip(),
-                     shelf.text().strip(), new_stk, min_s.value(), buy.value(), sale.value(), product["id"]),
+                    """UPDATE products SET code=?, barcode=?, name=?, category=?, brand=?, car_model=?, shelf=?, unit=?,
+                       stock=?, min_stock=?, avg_buy_price=?, sale_price=?, notes=? WHERE id=?""",
+                    (
+                        clean_code, clean_bc, name.text().strip(), cat.currentText(), brand.text().strip(),
+                        car.text().strip(), shelf.text().strip(), clean_unit, new_stk, min_s.value(),
+                        buy.value(), sale.value(), notes_e.text().strip(), product["id"],
+                    ),
                 )
                 if abs(new_stk - old_stk) > 1e-6:
                     self.db.record_stock_move(
@@ -6443,10 +6724,13 @@ class MainWindow(QMainWindow):
                     )
             else:
                 c_cur = self.db.conn.execute(
-                    """INSERT INTO products (code, barcode, name, category, car_model, shelf, stock, min_stock, avg_buy_price, sale_price)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (clean_code, clean_bc, name.text().strip(), cat.currentText(), car.text().strip(),
-                     shelf.text().strip(), new_stk, min_s.value(), buy.value(), sale.value()),
+                    """INSERT INTO products (code, barcode, name, category, brand, car_model, shelf, unit, stock, min_stock, avg_buy_price, sale_price, notes)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        clean_code, clean_bc, name.text().strip(), cat.currentText(), brand.text().strip(),
+                        car.text().strip(), shelf.text().strip(), clean_unit, new_stk, min_s.value(),
+                        buy.value(), sale.value(), notes_e.text().strip(),
+                    ),
                 )
                 if new_stk > 0:
                     self.db.record_stock_move(
@@ -6602,22 +6886,41 @@ class MainWindow(QMainWindow):
         lay.addWidget(tabs, 1)
 
     def delete_purchase(self, purchase_id: int) -> None:
-        if QMessageBox.question(self, "حذف فاکتور خرید", "آیا از حذف این فاکتور خرید و کسر اقلام آن از انبار و اصلاح صندوق/حساب تأمین‌کننده مطمئن هستید؟") != QMessageBox.StandardButton.Yes:
-            return
         p = self.db.conn.execute("SELECT * FROM purchases WHERE id = ?", (purchase_id,)).fetchone()
         if not p:
             return
         items = self.db.conn.execute("SELECT * FROM purchase_items WHERE purchase_id = ?", (purchase_id,)).fetchall()
+        short_items: list[str] = []
+        for it in items:
+            if it["product_id"]:
+                pr = self.db.conn.execute("SELECT name, stock FROM products WHERE id = ?", (it["product_id"],)).fetchone()
+                if pr and float(pr["stock"] or 0) < float(it["quantity"] or 0) - 1e-6:
+                    short_items.append(f"{pr['name']} (موجودی: {float(pr['stock']):g}، کسر خرید: {float(it['quantity']):g})")
+        short_warn = (
+            "\n\n⚠ هشدار موجودی:\nموجودی فعلی اقلام زیر کمتر از تعداد خرید است و پس از حذف روی صفر بسته می‌شود:\n• "
+            + "\n• ".join(short_items)
+        ) if short_items else ""
+        if (
+            QMessageBox.question(
+                self,
+                "حذف فاکتور خرید",
+                f"آیا از حذف فاکتور خرید {p['invoice_number']} و کسر اقلام آن از انبار و اصلاح صندوق/حساب تأمین‌کننده مطمئن هستید؟{short_warn}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No if short_items else QMessageBox.StandardButton.Yes,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
         today_iso = date.today().isoformat()
         for it in items:
             if it["product_id"]:
                 pr = self.db.conn.execute("SELECT stock FROM products WHERE id = ?", (it["product_id"],)).fetchone()
                 if pr:
                     before = float(pr["stock"])
-                    after = before - float(it["quantity"])
+                    after = max(0.0, before - float(it["quantity"]))
                     self.db.conn.execute("UPDATE products SET stock = ? WHERE id = ?", (after, it["product_id"]))
                     self.db.record_stock_move(
-                        it["product_id"], today_iso, "حذف فاکتور خرید", -float(it["quantity"]), before, after, p["invoice_number"], "کسر موجودی به علت حذف خرید"
+                        it["product_id"], today_iso, "حذف فاکتور خرید", -(before - after), before, after, p["invoice_number"], "کسر موجودی به علت حذف خرید"
                     )
         if p["supplier_id"]:
             self.db.conn.execute(
@@ -6743,6 +7046,11 @@ class MainWindow(QMainWindow):
         e = self.db.conn.execute("SELECT * FROM expenses WHERE id = ?", (eid,)).fetchone()
         if not e:
             return
+        if int(e["is_commission_payout"] or 0) == 1 and e["related_referrer_id"]:
+            self.db.conn.execute(
+                "UPDATE referrers SET paid_commission = MAX(0, paid_commission - ?) WHERE id = ?",
+                (float(e["amount"] or 0), e["related_referrer_id"]),
+            )
         if float(e["amount"] or 0) > 0:
             self.db.record_treasury(
                 e["account_id"], date.today().isoformat(), "ورود", "حذف هزینه", float(e["amount"]), "expense_delete", eid, f"برگشت وجه حذف هزینه: {e['title']}"
@@ -6990,7 +7298,7 @@ class MainWindow(QMainWindow):
                 tbl.setItem(i, 6, make_status_item(st_txt, tone))
                 acts: list[tuple[str, str, Callable[[], None]]] = []
                 if st_txt == "در جریان":
-                    acts.append(("وصول", "default", lambda cid=c["id"]: self.update_cheque_status(cid, "پاس‌شده")))
+                    acts.append(("وصول", "default", lambda cid=c["id"]: self.update_cheque_status(cid, "وصول‌شده")))
                     acts.append(("برگشت", "default", lambda cid=c["id"]: self.update_cheque_status(cid, "برگشتی")))
                 acts.append(("حذف", "danger", lambda cid=c["id"]: self.delete_cheque(cid)))
                 tbl.setCellWidget(i, 7, make_row_actions(acts))
@@ -7003,14 +7311,15 @@ class MainWindow(QMainWindow):
         c = self.db.conn.execute("SELECT * FROM cheques WHERE id = ?", (cid,)).fetchone()
         if not c or c["status"] != "در جریان":
             return
-        if new_status == "پاس‌شده":
+        stored_status = "وصول‌شده" if new_status in ("وصول‌شده", "پاس‌شده") else new_status
+        if stored_status == "وصول‌شده":
             direction = "ورود" if c["cheque_type"] == "دریافتی" else "خروج"
             verb = "واریز" if direction == "ورود" else "کسر"
             if (
                 QMessageBox.question(
                     self,
                     "وصول / پاس کردن چک",
-                    f"آیا چک شماره {c['cheque_number']} ({c['party_name']}) به مبلغ {fmt_money(c['amount'], self.currency())} پاس شد؟\n\n"
+                    f"آیا چک شماره {c['cheque_number']} ({c['party_name']}) به مبلغ {fmt_money(c['amount'], self.currency())} وصول شد؟\n\n"
                     f"این مبلغ به‌صورت خودکار به حساب متصل {verb} می‌شود.",
                 )
                 != QMessageBox.StandardButton.Yes
@@ -7021,7 +7330,7 @@ class MainWindow(QMainWindow):
             )
         elif QMessageBox.question(self, "ثبت چک برگشتی", f"آیا وضعیت چک شماره {c['cheque_number']} به «برگشتی» تغییر کند؟") != QMessageBox.StandardButton.Yes:
             return
-        self.db.conn.execute("UPDATE cheques SET status = ? WHERE id = ?", (new_status, cid))
+        self.db.conn.execute("UPDATE cheques SET status = ? WHERE id = ?", (stored_status, cid))
         self.db.conn.commit()
         self.rebuild_page(self.stack.currentIndex())
 
@@ -7244,7 +7553,7 @@ class MainWindow(QMainWindow):
                     "summary_row": ["جمع کل", "", f"{len(purchases)} خرید", round(total_purchases), ""],
                 },
             ]
-            export_excel_workbook(self, f"yadaksanj-report-{safe_tag}.xlsx", sheets)
+            export_excel_workbook(self, f"easyhesab-report-{safe_tag}.xlsx", sheets)
 
         btn_export = QPushButton("خروجی اکسل کامل (.xlsx)")
         btn_export.setProperty("primary", True)
@@ -7775,29 +8084,38 @@ class MainWindow(QMainWindow):
         lay.addLayout(make_page_header("تنظیمات و پشتیبان‌گیری", "مشخصات فروشگاه، امنیت ورود، پشتیبان‌گیری و پاک‌سازی اطلاعات"))
 
         # Shop info panel
-        p1, f1_lay = make_panel("مشخصات فروشگاه", "این اطلاعات در سربرگ فاکتورهای چاپی نمایش داده می‌شود", content_margins=(20, 18, 20, 18))
+        p1, f1_lay = make_panel("مشخصات فروشگاه", "این اطلاعات در سربرگ و پایین فاکتورهای چاپی نمایش داده می‌شود", content_margins=(20, 18, 20, 18))
         f1_lay.setSpacing(12)
-        shop_e = QLineEdit(st["shop_name"])
-        phone_e = QLineEdit(st["phone"])
+        shop_e = QLineEdit(st["shop_name"] or "")
+        mgr_e = QLineEdit(st["manager_name"] or "")
+        mgr_e.setPlaceholderText("نام مدیر یا مسئول فروشگاه")
+        phone_e = QLineEdit(st["phone"] or "")
         phone_e.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        addr_e = QLineEdit(st["address"])
+        addr_e = QLineEdit(st["address"] or "")
+        footer_e = QLineEdit(st["invoice_footer"] or "")
+        footer_e.setPlaceholderText("متن پایین فاکتور چاپی (شرایط گارانتی، پیام تشکر و...)")
         cur_c = QComboBox()
         cur_c.addItems(["تومان", "ریال"])
         cur_c.setCurrentText(st["currency"])
         row1 = QHBoxLayout()
         row1.setSpacing(14)
         row1.addWidget(make_field("نام فروشگاه", shop_e), 2)
+        row1.addWidget(make_field("نام مدیر", mgr_e), 1)
         row1.addWidget(make_field("شماره تماس", phone_e), 1)
         row1.addWidget(make_field("واحد پول", cur_c), 1)
         f1_lay.addLayout(row1)
-        f1_lay.addWidget(make_field("آدرس فروشگاه", addr_e))
+        row1b = QHBoxLayout()
+        row1b.setSpacing(14)
+        row1b.addWidget(make_field("آدرس فروشگاه", addr_e), 1)
+        row1b.addWidget(make_field("متن پایین فاکتور چاپی", footer_e), 1)
+        f1_lay.addLayout(row1b)
         btn_s = QPushButton("ذخیره مشخصات")
         btn_s.setProperty("primary", True)
         btn_s.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_s.clicked.connect(lambda: (
             self.db.conn.execute(
-                "UPDATE settings SET shop_name=?, phone=?, address=?, currency=? WHERE id=1",
-                (shop_e.text(), phone_e.text(), addr_e.text(), cur_c.currentText()),
+                "UPDATE settings SET shop_name=?, manager_name=?, phone=?, address=?, invoice_footer=?, currency=? WHERE id=1",
+                (shop_e.text(), mgr_e.text(), phone_e.text(), addr_e.text(), footer_e.text(), cur_c.currentText()),
             ),
             self.db.conn.commit(),
             QMessageBox.information(self, "ذخیره شد", "تنظیمات فروشگاه ذخیره شد."),
@@ -7847,15 +8165,21 @@ class MainWindow(QMainWindow):
         lay.addWidget(p2)
 
         # Backup panel
-        p_bak, bak_lay = make_panel("نسخه پشتیبان دیتابیس", "پیشنهاد می‌شود به‌صورت هفتگی یک کپی از اطلاعات خود ذخیره کنید", content_margins=(20, 16, 20, 16))
+        p_bak, bak_lay = make_panel("نسخه پشتیبان و بازیابی دیتابیس", "پیشنهاد می‌شود به‌صورت هفتگی یک کپی از اطلاعات خود ذخیره کنید", content_margins=(20, 16, 20, 16))
         bak_row = QHBoxLayout()
-        bak_lbl = QLabel("مسیر فایل دیتابیس محلی: yadaksanj.db")
+        bak_row.setSpacing(10)
+        bak_lbl = QLabel(f"مسیر فایل دیتابیس محلی: {self.db.path.name}")
         bak_lbl.setStyleSheet("color: #475569; font-size: 12px; background: transparent;")
+        btn_restore = QPushButton("بازیابی نسخه پشتیبان (.db)")
+        btn_restore.setProperty("secondary", True)
+        btn_restore.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_restore.clicked.connect(self.restore_db)
         btn_bak = QPushButton("گرفتن نسخه پشتیبان (.db)")
         btn_bak.setProperty("secondary", True)
         btn_bak.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_bak.clicked.connect(self.backup_db)
         bak_row.addWidget(bak_lbl, 1)
+        bak_row.addWidget(btn_restore)
         bak_row.addWidget(btn_bak)
         bak_lay.addLayout(bak_row)
         lay.addWidget(p_bak)
@@ -7905,12 +8229,106 @@ class MainWindow(QMainWindow):
         self.go_page(0)
 
     def backup_db(self) -> None:
-        dest, _ = QFileDialog.getSaveFileName(self, "ذخیره نسخه پشتیبان", f"yadaksanj-backup-{today_jalali().replace('/', '-')}.db", "SQLite DB (*.db)")
+        dest, _ = QFileDialog.getSaveFileName(self, "ذخیره نسخه پشتیبان", f"easyhesab-backup-{today_jalali().replace('/', '-')}.db", "SQLite DB (*.db)")
         if not dest:
             return
         self.db.conn.commit()
-        shutil.copy2(str(self.db.path), dest)
+        dst_conn = sqlite3.connect(dest)
+        try:
+            self.db.conn.backup(dst_conn)
+        except sqlite3.Error as exc:
+            QMessageBox.warning(self, "خطا در پشتیبان‌گیری", f"تهیه نسخه پشتیبان با خطا مواجه شد:\n{exc}")
+            return
+        finally:
+            dst_conn.close()
         QMessageBox.information(self, "موفق", "نسخه پشتیبان با موفقیت ذخیره شد.")
+
+    def restore_db(self) -> None:
+        src_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "انتخاب فایل نسخه پشتیبان دیتابیس",
+            "",
+            "SQLite DB (*.db)",
+        )
+        if not src_path:
+            return
+        required_tables = {
+            "users",
+            "settings",
+            "products",
+            "customers",
+            "suppliers",
+            "referrers",
+            "sales",
+            "sale_items",
+            "purchases",
+            "purchase_items",
+            "expenses",
+            "cheques",
+            "payments",
+        }
+        src_conn: sqlite3.Connection | None = None
+        try:
+            src_conn = sqlite3.connect(src_path)
+            integrity = src_conn.execute("PRAGMA quick_check").fetchone()
+            if not integrity or str(integrity[0]).lower() != "ok":
+                QMessageBox.warning(self, "فایل نامعتبر", "فایل انتخاب‌شده یک دیتابیس سالم SQLite نیست.")
+                return
+            existing_tables = {
+                str(r[0])
+                for r in src_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            missing = sorted(required_tables - existing_tables)
+            if missing:
+                QMessageBox.warning(
+                    self,
+                    "ساختار ناسازگار",
+                    "فایل انتخاب‌شده فاقد جداول اصلی نرم‌افزار Easy حساب است و قابل بازیابی نیست.",
+                )
+                return
+        except sqlite3.Error as exc:
+            QMessageBox.warning(self, "خطا در خواندن فایل", f"خواندن فایل پشتیبان ممکن نیست:\n{exc}")
+            return
+        finally:
+            if src_conn is not None:
+                src_conn.close()
+
+        ans = QMessageBox.question(
+            self,
+            "تأیید بازیابی نسخه پشتیبان",
+            "با بازیابی این فایل، تمام اطلاعات فعلی برنامه جایگزین خواهد شد.\n"
+            "پیش از بازیابی، یک کپی امن (.db.bak) از دیتابیس فعلی ذخیره می‌شود.\n\nآیا ادامه می‌دهید؟",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+
+        self.db.conn.commit()
+        bak_path = Path(f"{self.db.path}.bak")
+        bak_conn = sqlite3.connect(str(bak_path))
+        try:
+            self.db.conn.backup(bak_conn)
+        finally:
+            bak_conn.close()
+
+        src_conn2 = sqlite3.connect(src_path)
+        try:
+            src_conn2.backup(self.db.conn)
+            self.db.init_schema()
+        except sqlite3.Error as exc:
+            QMessageBox.warning(self, "خطا در بازیابی", f"بازیابی فایل پشتیبان با خطا مواجه شد:\n{exc}")
+            return
+        finally:
+            src_conn2.close()
+
+        self.user_footer.setText(f"کاربر: {self.db.current_username()}")
+        QMessageBox.information(
+            self,
+            "بازیابی موفق",
+            f"اطلاعات نسخه پشتیبان با موفقیت بازیابی شد.\nکپی امن دیتابیس قبلی در «{bak_path.name}» ذخیره گردید.",
+        )
+        self.go_page(0)
 
 
 def main() -> None:

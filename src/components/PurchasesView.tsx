@@ -83,8 +83,10 @@ export function PurchasesView({
   const [deleteTarget, setDeleteTarget] = useState<Purchase | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const existingPurchaseNumbers = useMemo(() => purchases.map((p) => p.invoiceNumber), [purchases]);
+
   const openNewPurchase = () => {
-    setInvoiceNumber(nextInvoiceNumber('P', purchases.length));
+    setInvoiceNumber(nextInvoiceNumber('P', existingPurchaseNumbers));
     setDate(todayISO());
     setSupplierId('');
     setSupplierName('');
@@ -101,7 +103,7 @@ export function PurchasesView({
 
   useEffect(() => {
     if (openPurchaseTrigger > 0) {
-      setInvoiceNumber(nextInvoiceNumber('P', purchases.length));
+      setInvoiceNumber(nextInvoiceNumber('P', existingPurchaseNumbers));
       setDate(todayISO());
       setSupplierId('');
       setSupplierName('');
@@ -158,7 +160,7 @@ export function PurchasesView({
     setError('');
     try {
       await onCreatePurchase({
-        invoiceNumber: invoiceNumber || nextInvoiceNumber('P', purchases.length),
+        invoiceNumber: invoiceNumber || nextInvoiceNumber('P', existingPurchaseNumbers),
         date,
         supplier: sup,
         supplierName: sup?.name || supplierName.trim() || 'تأمین‌کننده آزاد',

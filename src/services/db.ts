@@ -20,7 +20,8 @@ import type {
 } from '../types';
 import { clampStr, makeSafeId, offsetDaysISO, todayISO, toEnglishDigits } from '../utils/format';
 
-const DATA_KEY = 'yadaksanj_data_v1';
+const DATA_KEY = 'easyhesab_data_v1';
+const LEGACY_DATA_KEY = 'yadaksanj_data_v1';
 
 export interface ShopSnapshot {
   settings: ShopSettings | null;
@@ -63,7 +64,14 @@ function emptyStore(ownerId = 'local_admin'): ShopSnapshot {
 
 function readStore(ownerId = 'local_admin'): ShopSnapshot {
   try {
-    const raw = localStorage.getItem(DATA_KEY);
+    let raw = localStorage.getItem(DATA_KEY);
+    if (!raw) {
+      const legacy = localStorage.getItem(LEGACY_DATA_KEY);
+      if (legacy) {
+        localStorage.setItem(DATA_KEY, legacy);
+        raw = legacy;
+      }
+    }
     if (!raw) return emptyStore(ownerId);
     const parsed = JSON.parse(raw) as Partial<ShopSnapshot>;
     const base = emptyStore(ownerId);
@@ -761,6 +769,8 @@ export async function deleteSaleAndRevert(
     );
   }
 
+  store.payments = store.payments.filter((p) => p.relatedInvoiceId !== sale.id);
+
   writeStore(store);
 }
 
@@ -904,6 +914,8 @@ export async function deletePurchaseAndRevert(
     );
   }
 
+  store.payments = store.payments.filter((p) => p.relatedInvoiceId !== purchase.id);
+
   writeStore(store);
 }
 
@@ -973,6 +985,27 @@ export async function createCheque(uid: string, input: ChequeInput): Promise<str
   });
   writeStore(store);
   return id;
+}
+
+export async function updateCheque(uid: string, id: string, input: ChequeInput): Promise<void> {
+  const store = readStore(uid);
+  store.cheques = store.cheques.map((c) =>
+    c.id === id
+      ? {
+          ...c,
+          type: input.type,
+          chequeNumber: clampStr(input.chequeNumber, 50),
+          sayadId: clampStr(input.sayadId, 30),
+          bankName: clampStr(input.bankName, 80),
+          partyName: clampStr(input.partyName, 120),
+          amount: safeNonNeg(input.amount),
+          dueDate: clampStr(input.dueDate, 30),
+          status: input.status,
+          notes: clampStr(input.notes, 300),
+        }
+      : c,
+  );
+  writeStore(store);
 }
 
 export async function updateChequeStatus(uid: string, id: string, status: ChequeStatus): Promise<void> {
@@ -1089,7 +1122,7 @@ export async function seedDemoData(uid: string): Promise<void> {
   writeStore({
     settings: {
       ...(store.settings || emptyStore(uid).settings!),
-      shopName: 'یدک‌سنج — لوازم یدکی مرکزی',
+      shopName: 'Easy حساب — لوازم یدکی مرکزی',
       seeded: true,
     },
     products: demoProducts,

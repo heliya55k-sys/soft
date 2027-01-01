@@ -30,7 +30,7 @@ interface SaleFormModalProps {
   onClose: () => void;
   currency: string;
   defaultTaxPercent: number;
-  existingSalesCount: number;
+  existingSaleNumbers: string[];
   products: Product[];
   customers: Customer[];
   referrers: Referrer[];
@@ -62,7 +62,7 @@ export function SaleFormModal({
   onClose,
   currency,
   defaultTaxPercent,
-  existingSalesCount,
+  existingSaleNumbers,
   products,
   customers,
   referrers,
@@ -112,7 +112,7 @@ export function SaleFormModal({
 
   useEffect(() => {
     if (open) {
-      setInvoiceNumber(nextInvoiceNumber('F', existingSalesCount));
+      setInvoiceNumber(nextInvoiceNumber('F', existingSaleNumbers));
       setDate(todayISO());
       setProductQuery('');
       setBarcodeInput('');
@@ -137,7 +137,7 @@ export function SaleFormModal({
       setShowAddCustomer(false);
       setTimeout(() => barcodeRef.current?.focus(), 60);
     }
-  }, [open, existingSalesCount, defaultTaxPercent]);
+  }, [open, existingSaleNumbers, defaultTaxPercent]);
 
   const matchingProducts = useMemo(() => {
     const q = toEnglishDigits(productQuery).trim().toLowerCase();
@@ -254,7 +254,19 @@ export function SaleFormModal({
   };
 
   const updateLine = (index: number, patch: Partial<DraftLine>) => {
-    setLines((prev) => prev.map((l, i) => (i === index ? { ...l, ...patch } : l)));
+    setLines((prev) =>
+      prev.map((l, i) => {
+        if (i !== index) return l;
+        if (patch.quantity !== undefined && patch.quantity > l.maxStock) {
+          setError(`موجودی «${l.name}» حداکثر ${formatNumber(l.maxStock)} ${l.unit} است.`);
+          return { ...l, ...patch, quantity: l.maxStock };
+        }
+        if (patch.quantity !== undefined) {
+          setError('');
+        }
+        return { ...l, ...patch };
+      }),
+    );
   };
 
   const removeLine = (index: number) => {

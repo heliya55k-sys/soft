@@ -1,4 +1,4 @@
-# Security Specification — YadakSanj Auto Spare Parts Accounting
+# Security Specification — EasyHesab Auto Spare Parts Accounting
 
 ## 1. Data Invariants
 1. Every document resides under `/shops/{userId}/...` where `userId == request.auth.uid` and `request.auth.token.email_verified == true`.

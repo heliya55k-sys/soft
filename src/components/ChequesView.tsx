@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, Download, Trash2 } from 'lucide-react';
+import { Plus, Download, Trash2, Pencil } from 'lucide-react';
 import type { Cheque, ChequeStatus, ChequeType } from '../types';
 import { CHEQUE_STATUSES } from '../types';
 import type { ChequeInput } from '../services/db';
@@ -10,6 +10,7 @@ interface ChequesViewProps {
   currency: string;
   cheques: Cheque[];
   onCreate: (input: ChequeInput) => Promise<void>;
+  onUpdate: (id: string, input: ChequeInput) => Promise<void>;
   onUpdateStatus: (id: string, status: ChequeStatus) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
@@ -26,9 +27,10 @@ const EMPTY_FORM: ChequeInput = {
   notes: '',
 };
 
-export function ChequesView({ currency, cheques, onCreate, onUpdateStatus, onDelete }: ChequesViewProps) {
+export function ChequesView({ currency, cheques, onCreate, onUpdate, onUpdateStatus, onDelete }: ChequesViewProps) {
   const [typeFilter, setTypeFilter] = useState<'all' | ChequeType>('all');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<Cheque | null>(null);
   const [form, setForm] = useState<ChequeInput>(EMPTY_FORM);
   const [deleteTarget, setDeleteTarget] = useState<Cheque | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -44,10 +46,37 @@ export function ChequesView({ currency, cheques, onCreate, onUpdateStatus, onDel
     return { rec, pay };
   }, [cheques]);
 
+  const openCreateModal = () => {
+    setEditing(null);
+    setForm({ ...EMPTY_FORM, dueDate: todayISO() });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (c: Cheque) => {
+    setEditing(c);
+    setForm({
+      type: c.type,
+      chequeNumber: c.chequeNumber,
+      sayadId: c.sayadId || '',
+      bankName: c.bankName,
+      partyName: c.partyName,
+      amount: c.amount,
+      dueDate: c.dueDate,
+      status: c.status,
+      notes: c.notes || '',
+    });
+    setModalOpen(true);
+  };
+
   const handleSave = async () => {
     if (!form.chequeNumber.trim() || !form.partyName.trim() || form.amount <= 0) return;
-    await onCreate(form);
+    if (editing) {
+      await onUpdate(editing.id, form);
+    } else {
+      await onCreate(form);
+    }
     setModalOpen(false);
+    setEditing(null);
     setForm(EMPTY_FORM);
   };
 
@@ -88,7 +117,7 @@ export function ChequesView({ currency, cheques, onCreate, onUpdateStatus, onDel
             <Download className="w-4 h-4" />
             خروجی اکسل
           </button>
-          <button onClick={() => setModalOpen(true)} className={btnPrimary}>
+          <button onClick={openCreateModal} className={btnPrimary}>
             <Plus className="w-4 h-4" />
             ثبت چک جدید
           </button>
@@ -114,7 +143,7 @@ export function ChequesView({ currency, cheques, onCreate, onUpdateStatus, onDel
           title="چکی ثبت نشده است"
           description="چک‌های صیادی دریافتی از مشتریان و پرداختی به تأمین‌کنندگان را ثبت کنید تا تاریخ سررسید آن‌ها را فراموش نکنید."
           actionLabel="ثبت اولین چک"
-          onAction={() => setModalOpen(true)}
+          onAction={openCreateModal}
         />
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -127,7 +156,7 @@ export function ChequesView({ currency, cheques, onCreate, onUpdateStatus, onDel
                   <th className="py-3 px-3 text-right font-medium">سررسید</th>
                   <th className="py-3 px-3 text-left font-medium">مبلغ</th>
                   <th className="py-3 px-3 text-right font-medium">وضعیت</th>
-                  <th className="py-3 px-4 text-center font-medium">حذف</th>
+                  <th className="py-3 px-4 text-center font-medium">عملیات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -167,9 +196,24 @@ export function ChequesView({ currency, cheques, onCreate, onUpdateStatus, onDel
                         </select>
                       </td>
                       <td className="py-3 px-4 text-center">
-                        <button onClick={() => setDeleteTarget(c)} className="p-1.5 text-red-600 hover:bg-red-50 rounded-md cursor-pointer">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="inline-flex items-center justify-center gap-1">
+                          <button
+                            onClick={() => openEditModal(c)}
+                            title="ویرایش چک"
+                            aria-label="ویرایش چک"
+                            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-md cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => setDeleteTarget(c)}
+                            title="حذف چک"
+                            aria-label="حذف چک"
+                            className="p-1.5 text-red-600 hover:bg-red-50 rounded-md cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -182,13 +226,26 @@ export function ChequesView({ currency, cheques, onCreate, onUpdateStatus, onDel
 
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title="ثبت چک جدید"
+        onClose={() => {
+          setModalOpen(false);
+          setEditing(null);
+        }}
+        title={editing ? `ویرایش چک ${editing.chequeNumber}` : 'ثبت چک جدید'}
         maxWidthClass="max-w-md"
         footer={
           <>
-            <button onClick={() => setModalOpen(false)} className={btnSecondary}>انصراف</button>
-            <button onClick={handleSave} className={btnPrimary}>ثبت چک</button>
+            <button
+              onClick={() => {
+                setModalOpen(false);
+                setEditing(null);
+              }}
+              className={btnSecondary}
+            >
+              انصراف
+            </button>
+            <button onClick={handleSave} className={btnPrimary}>
+              {editing ? 'ذخیره تغییرات' : 'ثبت چک'}
+            </button>
           </>
         }
       >
@@ -230,6 +287,14 @@ export function ChequesView({ currency, cheques, onCreate, onUpdateStatus, onDel
               <JalaliDateInput value={form.dueDate} onChange={(iso) => setForm({ ...form, dueDate: iso })} />
             </div>
           </div>
+          {editing && (
+            <div>
+              <label className={labelCls}>وضعیت چک</label>
+              <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as ChequeStatus })} className={inputCls}>
+                {CHEQUE_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
+              </select>
+            </div>
+          )}
           <div>
             <label className={labelCls}>یادداشت</label>
             <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={inputCls} />

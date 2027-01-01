@@ -45,6 +45,7 @@ import {
   restoreBackupData,
   seedDemoData,
   settleReferrerCommission,
+  updateCheque,
   updateChequeStatus,
   updateCustomer,
   updateProduct,
@@ -186,13 +187,15 @@ export default function App() {
   const suppliersMap = useMemo(() => new Map<string, Supplier>(data.suppliers.map((s) => [s.id, s])), [data.suppliers]);
   const referrersMap = useMemo(() => new Map<string, Referrer>(data.referrers.map((r) => [r.id, r])), [data.referrers]);
 
+  const existingSaleNumbers = useMemo(() => data.sales.map((s) => s.invoiceNumber), [data.sales]);
+
   const currency = data.settings?.currency || 'تومان';
   const defaultTaxPercent = data.settings?.defaultTaxPercent ?? 0;
 
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
-        در حال آماده‌سازی حسابداری یدک‌سنج...
+        در حال آماده‌سازی حسابداری Easy حساب...
       </div>
     );
   }
@@ -227,7 +230,7 @@ export default function App() {
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col w-64 bg-slate-900 text-slate-200 shrink-0 sticky top-0 h-screen no-print">
         <div className="px-6 h-16 flex items-center border-b border-slate-800">
-          <div className="text-lg font-bold text-white tracking-tight whitespace-nowrap">یدک‌سنج</div>
+          <div className="text-lg font-bold text-white tracking-tight whitespace-nowrap">Easy حساب</div>
         </div>
         <nav className="flex-1 py-4 px-3 space-y-1 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
@@ -263,7 +266,7 @@ export default function App() {
         <div className="fixed inset-0 z-50 lg:hidden flex no-print">
           <div className="w-64 bg-slate-900 text-slate-200 flex flex-col h-full shadow-xl">
             <div className="px-5 h-14 flex items-center justify-between border-b border-slate-800">
-              <span className="text-base font-bold text-white">یدک‌سنج</span>
+              <span className="text-base font-bold text-white">Easy حساب</span>
               <button onClick={() => setMobileMenuOpen(false)} className="text-slate-400 hover:text-white p-1">
                 <X className="w-5 h-5" />
               </button>
@@ -465,6 +468,9 @@ export default function App() {
               onCreate={(input: ChequeInput) =>
                 runAction(() => createCheque(LOCAL_UID, input), 'چک جدید ثبت شد.').then(() => undefined)
               }
+              onUpdate={(id: string, input: ChequeInput) =>
+                runAction(() => updateCheque(LOCAL_UID, id, input), 'اطلاعات چک ویرایش شد.')
+              }
               onUpdateStatus={(id: string, status: ChequeStatus) =>
                 runAction(() => updateChequeStatus(LOCAL_UID, id, status), 'وضعیت چک به‌روزرسانی شد.')
               }
@@ -518,7 +524,7 @@ export default function App() {
         onClose={() => setSaleModalOpen(false)}
         currency={currency}
         defaultTaxPercent={defaultTaxPercent}
-        existingSalesCount={data.sales.length}
+        existingSaleNumbers={existingSaleNumbers}
         products={data.products}
         customers={data.customers}
         referrers={data.referrers}

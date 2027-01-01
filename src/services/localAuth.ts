@@ -1,5 +1,23 @@
-const AUTH_KEY = 'yadaksanj_auth_v1';
-const SESSION_KEY = 'yadaksanj_session_v1';
+const AUTH_KEY = 'easyhesab_auth_v1';
+const SESSION_KEY = 'easyhesab_session_v1';
+const LEGACY_AUTH_KEY = 'yadaksanj_auth_v1';
+const LEGACY_SESSION_KEY = 'yadaksanj_session_v1';
+
+function migrateLegacyAuthKeys(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (localStorage.getItem(AUTH_KEY) === null) {
+      const legacyAuth = localStorage.getItem(LEGACY_AUTH_KEY);
+      if (legacyAuth !== null) localStorage.setItem(AUTH_KEY, legacyAuth);
+    }
+    if (localStorage.getItem(SESSION_KEY) === null) {
+      const legacySession = localStorage.getItem(LEGACY_SESSION_KEY);
+      if (legacySession !== null) localStorage.setItem(SESSION_KEY, legacySession);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 interface StoredAuth {
   username: string;
@@ -42,6 +60,7 @@ function randomSalt(): string {
 }
 
 export async function ensureDefaultAccount(): Promise<StoredAuth> {
+  migrateLegacyAuthKeys();
   try {
     const raw = localStorage.getItem(AUTH_KEY);
     if (raw) {
@@ -63,6 +82,7 @@ export async function ensureDefaultAccount(): Promise<StoredAuth> {
 }
 
 export function getActiveSession(): LocalSession | null {
+  migrateLegacyAuthKeys();
   try {
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
@@ -74,6 +94,7 @@ export function getActiveSession(): LocalSession | null {
 }
 
 export function getCurrentUsername(): string {
+  migrateLegacyAuthKeys();
   try {
     const raw = localStorage.getItem(AUTH_KEY);
     if (!raw) return 'admin';

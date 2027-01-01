@@ -121,7 +121,7 @@ export function SettingsView({
     const data = JSON.stringify(
       {
         exportedAt: new Date().toISOString(),
-        app: 'YadakSanj',
+        app: 'EasyHesab',
         ...snapshot,
       },
       null,
@@ -131,7 +131,7 @@ export function SettingsView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `yadaksanj-backup-${todayISO()}.json`;
+    a.download = `easyhesab-backup-${todayISO()}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -262,7 +262,7 @@ export function SettingsView({
         </div>
         <p className="text-xs text-slate-600 leading-6">
           این نرم‌افزار قابلیت نصب مستقیم روی ویندوز را دارد تا مثل یک برنامه دسکتاپ مستقل و بدون نوار مرورگر (و حتی بدون اینترنت) باز شود.
-          در مرورگر <strong>Chrome</strong> یا <strong>Edge</strong> روی آیکون نصب (یا منوی سه‌نقطه ← Apps / Install YadakSanj) کلیک کنید تا میانبر آن روی دسکتاپ ویندوز قرار بگیرد.
+          در مرورگر <strong>Chrome</strong> یا <strong>Edge</strong> روی آیکون نصب (یا منوی سه‌نقطه ← Apps / Install EasyHesab) کلیک کنید تا میانبر آن روی دسکتاپ ویندوز قرار بگیرد.
         </p>
       </div>
 
